@@ -64,6 +64,7 @@ struct networkstruct_v2{
 	std::string privkeypath = "";
 	std::string passphrase = "";
 	int port = 0;
+	bool ssl = false;
 };
 
 

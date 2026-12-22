@@ -277,6 +277,7 @@ int main(int argc, const  char **argv) {
 	auto socket_conf = *socketGetDefaultInitConfig();
     socket_conf.bsd_service_type = BsdServiceType_Auto;
     socketInitialize(&socket_conf);
+	curl_global_init(CURL_GLOBAL_DEFAULT);
 	
 	
 	
@@ -460,6 +461,7 @@ int main(int argc, const  char **argv) {
 	
 	romfsExit();
 	NXLOG::DEBUGLOG("NXMP End\n");
+	curl_global_cleanup();
     socketExit();
 	appletUnlockExit();
 	

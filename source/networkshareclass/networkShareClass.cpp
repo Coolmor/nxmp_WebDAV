@@ -89,6 +89,22 @@ oldnetworkSource CNetworkShare::GenConfigLine(){
 		tmpret.url = urlstring;
 		return tmpret;
 	}
+	if(type==5 || type==6){
+		oldnetworkSource tmpret;
+		std::string urlstring;
+		std::string scheme = (type==6) ? "webdavs://" : "webdav://";
+		std::string rpath = remoteshare;
+		if(rpath.empty() || rpath[0] != '/') rpath = "/" + rpath;
+		std::string portpart = (port > 0) ? (":" + std::to_string(port)) : "";
+		tmpret.name = name;
+		if(anon){
+			urlstring = scheme + address + portpart + rpath;
+		}else{
+			urlstring = scheme + username + ":" + password + "@" + address + portpart + rpath;
+		}
+		tmpret.url = urlstring;
+		return tmpret;
+	}
 	
 	oldnetworkSource tmpret;
 	return tmpret;

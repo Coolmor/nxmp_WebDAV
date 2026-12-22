@@ -51,6 +51,7 @@ void CImgLoader::LoadBaseTextures(std::string basepath){
 	icons.SFTPTexture =  Renderer->load_texture(basepath+"/sftp.png",DkImageFormat_RGBA8_Unorm, 0);
 	icons.SMBTexture = Renderer->load_texture(basepath+"/smb.png",DkImageFormat_RGBA8_Unorm, 0);
 	icons.NFSTexture =  Renderer->load_texture(basepath+"/nfs.png",DkImageFormat_RGBA8_Unorm, 0);
+	icons.WEBDAVTexture = Renderer->load_texture(basepath+"/webdav.png",DkImageFormat_RGBA8_Unorm, 0);
 
 	icons.PlayIcon =  Renderer->load_texture(basepath+"/player/play.png",DkImageFormat_RGBA8_Unorm, 0);
 	icons.StopIcon =  Renderer->load_texture(basepath+"/player/stop.png",DkImageFormat_RGBA8_Unorm, 0);
@@ -109,6 +110,7 @@ CImgLoader::~CImgLoader(){
 	Renderer->unregister_texture(icons.SFTPTexture);
 	Renderer->unregister_texture(icons.SMBTexture);
 	Renderer->unregister_texture(icons.NFSTexture);
+	Renderer->unregister_texture(icons.WEBDAVTexture);
 	
 	
 	/* Player Icons */

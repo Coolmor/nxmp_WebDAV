@@ -634,7 +634,7 @@ namespace GUI {
 			}
 			
 			if (is_bit_set(event_ret,BUT_X)){
-				if(item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_USB_BROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER){
+				if(item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_USB_BROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER || item.state == MENU_STATE_WEBDAVBROWSER){
 					if(FilePopupTextScroller == nullptr){
 							FilePopupTextScroller = new CTextScroller("##filepopuptextscroll");
 					}
@@ -695,7 +695,7 @@ namespace GUI {
 						Windows::settingsview_combopopup = -1;
 					}else if(item.selectionstate == FILE_SELECTION_CHECKBOX){
 						item.selectionstate =FILE_SELECTION_NONE;
-					}else if(item.state == MENU_STATE_NETWORKBROWSER || item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER|| item.state == MENU_STATE_USB_BROWSER){
+					}else if(item.state == MENU_STATE_NETWORKBROWSER || item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER || item.state == MENU_STATE_WEBDAVBROWSER || item.state == MENU_STATE_USB_BROWSER){
 						if(item.popupstate != POPUP_STATE_NONE){
 							item.popupstate = POPUP_STATE_NONE;
 						}else{
@@ -806,7 +806,7 @@ namespace GUI {
 					Windows::settingsview_page = false;
 				}
 				
-				if((item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_USB_BROWSER || item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER) && item.popupstate == POPUP_STATE_NONE){
+				if((item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_USB_BROWSER || item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER || item.state == MENU_STATE_WEBDAVBROWSER) && item.popupstate == POPUP_STATE_NONE){
 					if(item.selectionstate == FILE_SELECTION_CHECKBOX){
 						item.focus = true;
 						item.selectionstate = FILE_SELECTION_NONE;
@@ -1033,6 +1033,7 @@ namespace GUI {
 				case MENU_STATE_SSHBROWSER:
 				case MENU_STATE_SAMBABROWSER:
 				case MENU_STATE_NFSBROWSER:
+				case MENU_STATE_WEBDAVBROWSER:
 				case MENU_STATE_USB_BROWSER:
 					Windows::UniBrowserWindow(/*&item.focus, &item.first_item*/);
 					if(item.popupstate == POPUP_STATE_FILECONTEXTMENU){

@@ -11,6 +11,7 @@
 #include "libarchivefs.h"
 #include "ftpfs.h"
 #include "m3u8fs.h"
+#include "webdavfs.h"
 #include "PDFClass.h"
 
 
@@ -120,6 +121,7 @@ protected:
 	CARCHFS * archfs = nullptr;
 	CFTPFS *ftpfs = nullptr;
 	CM3U8FS *m3u8fs = nullptr;
+	CWEBDAVFS *webdavfs = nullptr;
 	CPDFClass *PDF = nullptr;
 	
 

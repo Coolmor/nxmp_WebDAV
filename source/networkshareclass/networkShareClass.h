@@ -15,8 +15,8 @@ public:
 	
 	bool isValidShare();
 	
-	char const *protonames[5] = {"HTTP","FTP","SSH","SMB","NFS"};
-	int protodefports[5] = {80,21,22,0,0};
+	char const *protonames[7] = {"HTTP","FTP","SSH","SMB","NFS","WEBDAV","WEBDAVS"};
+	int protodefports[7] = {80,21,22,0,0,80,443};
 
 	std::string name = "";
 	unsigned int type;

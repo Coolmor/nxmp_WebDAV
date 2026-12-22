@@ -18,7 +18,7 @@ namespace Popups{
 				ImGui::Text("Start Playlist?");
 				ImVec2 button_size(ImGui::GetFontSize() * 7.0f, 0.0f);
 				if (ImGui::Button("Yes", button_size)) {
-					if(item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_USB_BROWSER ||item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER){
+					if(item.state == MENU_STATE_FILEBROWSER || item.state == MENU_STATE_USB_BROWSER ||item.state == MENU_STATE_FTPBROWSER || item.state == MENU_STATE_HTTPBROWSER || item.state == MENU_STATE_SSHBROWSER || item.state == MENU_STATE_SAMBABROWSER || item.state == MENU_STATE_NFSBROWSER || item.state == MENU_STATE_WEBDAVBROWSER){
 						item.popupstate = POPUP_STATE_NONE;
 						Playlist::playlist_struct nextfile = playlist->getPlaylist()[0];
 						libmpv->loadFile(nextfile.fulluri);
@@ -771,7 +771,10 @@ namespace Popups{
 	}
 	
 	void NetMenuPopup(void) {
-		if(Windows::netwinselected==-1)return;
+		if(Windows::netwinselected < 0 || Windows::netwinselected >= (int)item.networksources.size()){
+			item.popupstate = POPUP_STATE_NONE;
+			return;
+		}
 		Popups::SetupNativeContextPopup("##netmenupopup",4);
 
 		if (ImGui::BeginPopupModal("##netmenupopup", nullptr, ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoTitleBar)) {

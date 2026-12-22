@@ -36,10 +36,16 @@ namespace Utility{
 	
 	urlschema parseUrl(std::string url){
 	  urlschema res;
+	  size_t scheme_pos = url.find("://");
+	  if(scheme_pos != std::string::npos){
+		  if(url.find('/', scheme_pos + 3) == std::string::npos){
+			  url += "/";
+		  }
+	  }
 	  std::regex rgx("(?:([^:]*)://)?(?:([^:@]*)(?::([^@]*))?@)?(?:([^/:]*))?(?::([0-9]*))?/(/[^?#]*(=.*?/)/)?([^?#]*)?(?:([^#]*))?(?:#(.*))?");
       std::smatch match;
       if(std::regex_search(url, match, rgx)) {
-         res.scheme = match[1];
+         res.scheme = toLower(match[1]);
 		 res.user = match[2];
 		 res.pass = match[3];
          res.server = match[4];

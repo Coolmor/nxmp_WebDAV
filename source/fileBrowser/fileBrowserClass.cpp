@@ -47,6 +47,17 @@
 		
 		}
 		
+		if(netconfdata.type == "webdav" || netconfdata.type == "webdavs" || netconfdata.type == "dav" || netconfdata.type == "davs"){
+			bool use_ssl = netconfdata.ssl || (netconfdata.type == "webdavs" || netconfdata.type == "davs");
+			webdavfs = new CWEBDAVFS(netconfdata.server,netconfdata.port,netconfdata.username,netconfdata.password,netconfdata.path,use_ssl,"dav0","dav0:");
+			connected = webdavfs->RegisterFilesystem_v2();
+			errormsg = webdavfs->errormsg;
+			basepath = "dav0:/";
+			currentpath = basepath;
+			title = "WebDAV Browser " + netconfdata.server;
+			remotefs = true;
+		}
+		
 	}
 	
 	CFileBrowser::CFileBrowser(USBMounter * _myusb,Playlist * _playlist){
@@ -93,6 +104,14 @@
 				title = "FTP Browser " + thisurl.server;
 				maxreadsize = 65536;
 				remotefs = true;
+			}else if(Utility::startWith(path,"webdav",false) || Utility::startWith(path,"dav://",false) || Utility::startWith(path,"davs://",false)){
+				webdavfs = new CWEBDAVFS(_path,"dav0","dav0:");
+				connected = webdavfs->RegisterFilesystem();
+				errormsg = webdavfs->errormsg;
+				basepath = "dav0:/";
+				currentpath = basepath;
+				title = "WebDAV Browser " + thisurl.server;
+				remotefs = true;
 			}else if(Utility::startWith(path,"http",false)){
 				myhttp = new HTTPDir(path);
 				title = "HTTP Browser " + thisurl.server;
@@ -138,6 +157,9 @@
 		}
 		if(m3u8fs!= nullptr){
 			delete m3u8fs;
+		}
+		if(webdavfs!= nullptr){
+			delete webdavfs;
 		}
 		if(PDF!= nullptr){
 			delete PDF;
@@ -195,9 +217,10 @@
 		if(myhttp!= nullptr){
 			myhttp->DirList(path,extensions);
 		}
-		if(smb2fs!= nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs!=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr){
+		if(smb2fs!= nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs!=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 			currentpath = path;
 			currentlist.clear();
+			currentimagelist.clear();
 			//struct dirent *ent;
 			DIR *dir;
 			NXLOG::DEBUGLOG("DIRLIST: %s\n",path.c_str());
@@ -387,7 +410,7 @@
 	}
 	
 	std::string CFileBrowser::backDir(){
-		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr){
+		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 			std::string oldpath = currentpath;
 			std::string relpath = currentpath.substr(currentpath.find_last_of("\\/")+1);
 			
@@ -415,7 +438,7 @@
 	
 	std::vector<FS::FileEntry> CFileBrowser::getCurrImageList(){
 		
-			if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr){
+			if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 				return currentimagelist;
 			}
 			if(myhttp!= nullptr){
@@ -433,7 +456,7 @@
 	
 	std::vector<FS::FileEntry> CFileBrowser::getCurrList(){
 		
-		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr|| sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr){
+		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr|| sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 			return currentlist;
 		}
 			if(myhttp!= nullptr){
@@ -451,7 +474,7 @@
 	
 	std::string CFileBrowser::getCurrentPath(){
 		
-			if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr || ftpfs!= nullptr || m3u8fs != nullptr){
+			if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr || ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 				return currentpath;
 			}
 			
@@ -490,7 +513,7 @@
 	}
 	
 	std::string CFileBrowser::getBasePath(){
-		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!= nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr){
+		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!= nullptr || nfsfs!=nullptr || archfs !=nullptr || myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 			return basepath;
 		}
 		if(myhttp!= nullptr){
@@ -571,7 +594,7 @@
 		if(myhttp!= nullptr){
 			myhttp->ResetDbStatus();
 		}
-		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr|| myusb!= nullptr || ftpfs!= nullptr || m3u8fs != nullptr){
+		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr|| myusb!= nullptr || ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 			for(int i=0;i<currentlist.size();i++)
 			{		
 				currentlist[i].dbread = -1;
@@ -584,7 +607,7 @@
 		if(myhttp!= nullptr){
 			myhttp->SetFileDbStatus(idx,dbstatus);
 		}
-		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr|| myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr){
+		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr|| myusb!= nullptr|| ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 			currentlist[idx].dbread = dbstatus;
 		}
 		
@@ -660,7 +683,7 @@
 				//myhttp->SetFileDbStatus(idx,dbstatus);
 		}
 			
-		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr|| myusb!= nullptr || ftpfs!= nullptr || m3u8fs != nullptr){
+		if(basepath.find_first_of("/") == 0 || smb2fs!=nullptr || sshfs!=nullptr || nfsfs!=nullptr || archfs !=nullptr|| myusb!= nullptr || ftpfs!= nullptr || m3u8fs != nullptr || webdavfs != nullptr){
 				struct stat st = {0}; 
 				if (stat(filepath.c_str(), &st) == 0) {
 					if(LoadedFile!=nullptr){

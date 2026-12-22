@@ -13,6 +13,7 @@
 #include "sshfs.h"
 #include "nfsfs.h"
 #include "ftpfs.h"
+#include "webdavfs.h"
 
 namespace Windows {
 	
@@ -83,6 +84,9 @@ namespace Windows {
 			}else if(Utility::startWith(newnetaddress,"ftp",false)){
 				GUI::NXMPImage((void*)(intptr_t)imgloader->icons.FTPTexture.id, ImVec2(50,50));
 						
+			}else if(Utility::startWith(newnetaddress,"webdav",false) || Utility::startWith(newnetaddress,"dav://",false) || Utility::startWith(newnetaddress,"davs://",false)){
+				GUI::NXMPImage((void*)(intptr_t)imgloader->icons.WEBDAVTexture.id, ImVec2(50,50));
+				
 			}else if(Utility::startWith(newnetaddress,"http",false)){
 				GUI::NXMPImage((void*)(intptr_t)imgloader->icons.HTTPTexture.id, ImVec2(50,50));
 				
@@ -223,6 +227,10 @@ namespace Windows {
 						CNFSFS *testcon = new CNFSFS(newnetaddress,"nfs0","nfs0:");
 						urlcheck_isconnected = testcon->CheckConnection();
 						delete testcon;
+					}else if(Utility::startWith(newnetaddress,"webdav",false) || Utility::startWith(newnetaddress,"dav://",false) || Utility::startWith(newnetaddress,"davs://",false)){
+						CWEBDAVFS *testcon = new CWEBDAVFS(newnetaddress,"dav0","dav0:");
+						urlcheck_isconnected = testcon->CheckConnection();
+						delete testcon;
 					}else{
 						ImGui::Dummy(ImVec2(50.0f,50.0f));
 					}
@@ -351,6 +359,9 @@ namespace Windows {
 					}
 					if(std::string(NewNetworkShare->protonames[n]) == "SSH"){
 						GUI::NXMPImage((void*)(intptr_t)imgloader->icons.SFTPTexture.id, ImVec2(30,30));
+					}
+					if(std::string(NewNetworkShare->protonames[n]) == "WEBDAV" || std::string(NewNetworkShare->protonames[n]) == "WEBDAVS"){
+						GUI::NXMPImage((void*)(intptr_t)imgloader->icons.WEBDAVTexture.id, ImVec2(30,30));
 					}
 					
 					ImGui::SameLine();
@@ -508,7 +519,7 @@ namespace Windows {
 						if(thisurl.scheme == "ftp"){
 							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.FTPTexture.id, ImVec2(50,50));
 						}
-						if(thisurl.scheme == "http"){
+						if(thisurl.scheme == "http" || thisurl.scheme == "https"){
 							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.HTTPTexture.id, ImVec2(50,50));
 						}
 						if(thisurl.scheme == "sftp"){
@@ -519,6 +530,9 @@ namespace Windows {
 						}
 						if(thisurl.scheme == "nfs"){
 							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.NFSTexture.id, ImVec2(50,50));
+						}
+						if(thisurl.scheme == "webdav" || thisurl.scheme == "webdavs" || thisurl.scheme == "dav" || thisurl.scheme == "davs"){
+							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.WEBDAVTexture.id, ImVec2(50,50));
 						}
 						ImGui::SameLine();
 						//ImGui::SetCursorPos({ImGui::GetCursorPos().x, ImGui::GetCursorPos().y + (50*multiplyRes - ImGui::GetFont()->FontSize) / 2});
@@ -557,6 +571,14 @@ namespace Windows {
 								filebrowser->DirList(filebrowser->getBasePath(),configini->getshowHidden(false),Utility::getMediaExtensions());	
 								item.state = MENU_STATE_NFSBROWSER;
 							}
+							if(thisurl.scheme == "webdav" || thisurl.scheme == "webdavs" || thisurl.scheme == "dav" || thisurl.scheme == "davs"){
+								filebrowser = new CFileBrowser(item.networksources[n].url,playlist);
+								filebrowser->setSordOrder((FS::FILESORTORDER)configini->getsortOrder(false));
+								if(filebrowser->connected){
+									filebrowser->DirList(filebrowser->getBasePath(),configini->getshowHidden(false),Utility::getMediaExtensions());
+								}
+								item.state = MENU_STATE_WEBDAVBROWSER;
+							}
 							
 							if (selected){
 								
@@ -583,7 +605,7 @@ namespace Windows {
 						if(configini->networks_v2[z].type == "ftp"){
 							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.FTPTexture.id, ImVec2(50,50));
 						}
-						if(configini->networks_v2[z].type == "http"){
+						if(configini->networks_v2[z].type == "http" || configini->networks_v2[z].type == "https"){
 							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.HTTPTexture.id, ImVec2(50,50));
 						}
 						if(configini->networks_v2[z].type == "sftp"){
@@ -595,14 +617,25 @@ namespace Windows {
 						if(configini->networks_v2[z].type == "nfs"){
 							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.NFSTexture.id, ImVec2(50,50));
 						}
+						if(configini->networks_v2[z].type == "webdav" || configini->networks_v2[z].type == "webdavs" || configini->networks_v2[z].type == "dav" || configini->networks_v2[z].type == "davs"){
+							GUI::NXMPImage((void*)(intptr_t)imgloader->icons.WEBDAVTexture.id, ImVec2(50,50));
+						}
 						ImGui::SameLine();
 					
 						std::string itemid = "##itemid" + std::to_string(z+n);
 						if (ImGui::Selectable(itemid.c_str(), selected == z+n+1,selectable_flags,ImVec2(1280*multiplyRes,50*multiplyRes))){
+							item.first_item = true;
+							item.networkselect = false;
 							filebrowser = new CFileBrowser(configini->networks_v2[z],playlist);
 							filebrowser->setSordOrder((FS::FILESORTORDER)configini->getsortOrder(false));
-							filebrowser->DirList(filebrowser->getBasePath(),configini->getshowHidden(false),Utility::getMediaExtensions());	
-							item.state = MENU_STATE_SAMBABROWSER;
+							if(filebrowser->connected){
+								filebrowser->DirList(filebrowser->getBasePath(),configini->getshowHidden(false),Utility::getMediaExtensions());
+							}
+							if(configini->networks_v2[z].type == "webdav" || configini->networks_v2[z].type == "webdavs" || configini->networks_v2[z].type == "dav" || configini->networks_v2[z].type == "davs"){
+								item.state = MENU_STATE_WEBDAVBROWSER;
+							}else{
+								item.state = MENU_STATE_SAMBABROWSER;
+							}
 						
 						}
 						
@@ -621,7 +654,7 @@ namespace Windows {
 					
 					ImGui::PopStyleVar();			
 					if (*first_item) {
-						if(item.popupstate == POPUP_STATE_NONE){
+						if(item.popupstate == POPUP_STATE_NONE && !item.networksources.empty()){
 							ImGui::SetFocusID(ImGui::GetID((item.networksources[0].name.c_str())), ImGui::GetCurrentWindow());
                         }
 						*first_item = false;

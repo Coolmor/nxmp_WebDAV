@@ -43,6 +43,7 @@ typedef struct {
 	Texture SFTPTexture;
 	Texture SMBTexture;
 	Texture NFSTexture;
+	Texture WEBDAVTexture;
 	
 	/* Info Icons */
 	Texture NXMPBannerTexture;

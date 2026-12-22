@@ -588,6 +588,7 @@ void CIniParser::addNetworkShare(oldnetworkSource netshare){
 void CIniParser::ReadConfig(){
 	
 	inidata.clear();
+	networks_v2.clear();
 	
 	opened =  fileref->read(inidata);
 	
@@ -746,7 +747,7 @@ void CIniParser::ReadConfig(){
 					networkstruct_v2 tmpnet;
 					tmpnet.name = key.c_str();
 					tmpnet.server = inidata.get(key).get("server");
-					tmpnet.type = inidata.get(key).get("type");
+					tmpnet.type = Utility::toLower(inidata.get(key).get("type"));
 					if(inidata[key].has("username")){
 						tmpnet.username = inidata.get(key).get("username");
 						if(inidata[key].has("password")){
@@ -765,6 +766,12 @@ void CIniParser::ReadConfig(){
 					}
 					if(inidata[key].has("port")){
 						tmpnet.port = string_to_int(inidata.get(key).get("port"));
+					}
+					if(inidata[key].has("ssl")){
+						tmpnet.ssl = string_to_bool(Utility::toLower(inidata.get(key).get("ssl")));
+					}
+					if(inidata[key].has("https")){
+						tmpnet.ssl = tmpnet.ssl || string_to_bool(Utility::toLower(inidata.get(key).get("https")));
 					}
 					
 					if(inidata[key].has("path")){
