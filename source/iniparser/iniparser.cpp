@@ -61,7 +61,11 @@ std::vector<std::string> split_extension (const std::string &s, char delim) {
     std::string item;
 
     while (getline (ss, item, delim)) {
-        result.push_back (item);
+        std::string trimmed = Utility::trim(item);
+        if (!trimmed.empty()) {
+            if (trimmed[0] != '.') trimmed = "." + trimmed;
+            result.push_back (trimmed);
+        }
     }
 
     return result;
@@ -715,9 +719,6 @@ void CIniParser::ReadConfig(){
 		}
 		if(inidata["Main"].has("enabled_extensions")){
 			std::string enabled_extensions_string = inidata.get("Main").get("enabled_extensions");
-		}
-		if(inidata["Main"].has("enabled_extensions")){
-			std::string enabled_extensions_string = inidata.get("Main").get("enabled_extensions");
 			nxmpconfig.config_enabled_extensions = split_extension(enabled_extensions_string,',');
 			Utility::setMediaExtensions(nxmpconfig.config_enabled_extensions);
 		}
@@ -826,15 +827,16 @@ void CIniParser::saveSettings(){
 		{"subfontscale", float_to_string(nxmpconfig.subfontscale)},
 		{"subfontcolor", getSubFontColorHex(true)},
 		{"subbordercolor", getSubBorderColorHex(true)},
-		{"playeswipeseek", bool_to_string(nxmpconfig.playeswipeseek)},
 		{"startresumeperc", int_to_string(nxmpconfig.startresumeperc)},
 		{"stopresumeperc", int_to_string(nxmpconfig.stopresumeperc)},
 		{"theme", nxmpconfig.themename},
-		{"consolewindow", bool_to_string(nxmpconfig.consolewindow)},
-		{"enabled_extensions", vector_to_string(nxmpconfig.config_enabled_extensions)}
-		
-		
+		{"consolewindow", bool_to_string(nxmpconfig.consolewindow)}
 	});
+	if(!nxmpconfig.config_enabled_extensions.empty()){
+		inidata["Main"]["enabled_extensions"] = vector_to_string(nxmpconfig.config_enabled_extensions);
+	}else if(inidata["Main"].has("enabled_extensions")){
+		inidata["Main"].remove("enabled_extensions");
+	}
 	
 	
 	if(opened){

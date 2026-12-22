@@ -67,7 +67,7 @@ public:
 	static std::string percentDecode(const std::string &in);
 	static std::string encodePath(const std::string &decoded_path);
 	static std::string normalizePath(const std::string &p);
-	static bool parsePropfindXml(const std::string &xml, const std::string &requested_remote_path, const std::string &internal_dir_path, std::vector<WebDAVDirEntry> &out_entries, WebDAVDirEntry *self_entry = nullptr);
+	static bool parsePropfindXml(const std::string &xml, const std::string &requested_remote_path, const std::string &internal_dir_path, std::vector<WebDAVDirEntry> &out_entries, WebDAVDirEntry *self_entry = nullptr, const std::string &effective_remote_path = "");
 
 	// Core WebDAV operations (usable both from devoptab and host tests)
 	bool listDirectory(const std::string &internal_dir_path, std::vector<WebDAVDirEntry> &out_entries);
@@ -115,7 +115,7 @@ public:
 private:
 	void initDevoptab();
 	void configureCommonCurl(CURL *curl) const;
-	bool performPropfind(const std::string &url, int depth, std::string &response_body, long &http_code);
+	bool performPropfind(const std::string &url, int depth, std::string &response_body, long &http_code, std::string *effective_url_out = nullptr);
 	bool performHead(const std::string &url, struct stat *st, long &http_code);
 	std::string translatePath(const char *path) const;
 	void cachePut(const std::string &norm_dir, const std::vector<WebDAVDirEntry> &entries);

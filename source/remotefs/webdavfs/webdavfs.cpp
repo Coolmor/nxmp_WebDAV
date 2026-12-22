@@ -105,6 +105,44 @@ static const char *PROPFIND_BODY =
 	"</D:prop>"
 	"</D:propfind>";
 
+static const char *PROPFIND_ALLPROP_BODY =
+	"<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+	"<D:propfind xmlns:D=\"DAV:\">"
+	"<D:allprop/>"
+	"</D:propfind>";
+
+static std::string extractPathFromUrlOrHref(const std::string &raw, bool *ends_with_slash_out = nullptr) {
+	std::string href = trimStr(raw);
+	size_t scheme_pos = href.find("://");
+	if (scheme_pos != std::string::npos) {
+		size_t path_start = href.find('/', scheme_pos + 3);
+		href = (path_start != std::string::npos) ? href.substr(path_start) : "/";
+	}
+	size_t q_pos = href.find_first_of("?#");
+	if (q_pos != std::string::npos) {
+		href = href.substr(0, q_pos);
+	}
+	if (ends_with_slash_out) {
+		*ends_with_slash_out = (!href.empty() && href.back() == '/');
+	}
+	return href;
+}
+
+static bool isHttp2xxStatus(const std::string &status_raw) {
+	std::string s = trimStr(status_raw);
+	if (s.empty()) return true;
+	long code = 0;
+	if (toLowerStr(s).rfind("http/", 0) == 0) {
+		size_t sp = s.find(' ');
+		if (sp != std::string::npos) {
+			code = std::strtol(s.c_str() + sp + 1, nullptr, 10);
+		}
+	} else {
+		code = std::strtol(s.c_str(), nullptr, 10);
+	}
+	return (code >= 200 && code < 300);
+}
+
 static constexpr size_t WEBDAV_MAX_SKIP_BYTES = 256 * 1024;
 static constexpr size_t WEBDAV_BUF_COMPACT_THRESHOLD = 256 * 1024;
 static constexpr long WEBDAV_CURL_BUFFER_SIZE = 131072L;
@@ -382,7 +420,7 @@ bool CWEBDAVFS::parseWebDAVUrl(const std::string &url, WebDAVUrlInfo &out) {
 	return true;
 }
 
-bool CWEBDAVFS::parsePropfindXml(const std::string &xml, const std::string &requested_remote_path, const std::string &internal_dir_path, std::vector<WebDAVDirEntry> &out_entries, WebDAVDirEntry *self_entry) {
+bool CWEBDAVFS::parsePropfindXml(const std::string &xml, const std::string &requested_remote_path, const std::string &internal_dir_path, std::vector<WebDAVDirEntry> &out_entries, WebDAVDirEntry *self_entry, const std::string &effective_remote_path) {
 	out_entries.clear();
 
 	tinyxml2::XMLDocument doc;
@@ -394,6 +432,7 @@ bool CWEBDAVFS::parsePropfindXml(const std::string &xml, const std::string &requ
 	if (!root) return false;
 
 	std::string req_norm = normalizePath(requested_remote_path);
+	std::string eff_norm = effective_remote_path.empty() ? "" : normalizePath(effective_remote_path);
 	std::string int_dir_norm = normalizePath(internal_dir_path);
 
 	for (const tinyxml2::XMLElement *resp = root->FirstChildElement(); resp != nullptr; resp = resp->NextSiblingElement()) {
@@ -406,47 +445,25 @@ bool CWEBDAVFS::parsePropfindXml(const std::string &xml, const std::string &requ
 			continue;
 		}
 
-		std::string href = trimStr(href_el->GetText());
-		if (href.empty()) continue;
+		std::string raw_href = trimStr(href_el->GetText());
+		if (raw_href.empty()) continue;
 
-		// Strip scheme://host[:port] if absolute URL
-		size_t scheme_pos = href.find("://");
-		if (scheme_pos != std::string::npos) {
-			size_t path_start = href.find('/', scheme_pos + 3);
-			href = (path_start != std::string::npos) ? href.substr(path_start) : "/";
-		}
+		bool href_ends_with_slash = false;
+		std::string href = extractPathFromUrlOrHref(raw_href, &href_ends_with_slash);
+		std::string decoded_raw_href = percentDecode(href);
+		bool is_relative_self = (decoded_raw_href.empty() || decoded_raw_href == "." || decoded_raw_href == "./");
+		std::string decoded_href = normalizePath(decoded_raw_href);
 
-		// Strip query / fragment
-		size_t q_pos = href.find_first_of("?#");
-		if (q_pos != std::string::npos) {
-			href = href.substr(0, q_pos);
-		}
-
-		bool href_ends_with_slash = (!href.empty() && href.back() == '/');
-		std::string decoded_href = normalizePath(percentDecode(href));
-
-		// Parse properties from 200 OK propstat blocks
+		// Parse properties from 2xx propstat blocks (or direct <prop> fallback)
 		bool is_dir = false;
 		bool has_resourcetype = false;
+		std::string content_type;
 		uint64_t content_length = 0;
 		time_t mtime = 0;
 		time_t ctime_val = 0;
 
-		for (const tinyxml2::XMLElement *propstat = resp->FirstChildElement(); propstat != nullptr; propstat = propstat->NextSiblingElement()) {
-			if (xmlLocalName(propstat->Name()) != "propstat") {
-				continue;
-			}
-
-			const tinyxml2::XMLElement *status_el = findFirstChildByLocalName(propstat, "status");
-			if (status_el && status_el->GetText()) {
-				std::string status_txt = status_el->GetText();
-				if (status_txt.find(" 200 ") == std::string::npos && status_txt.find(" 200") == std::string::npos) {
-					continue;
-				}
-			}
-
-			const tinyxml2::XMLElement *prop = findFirstChildByLocalName(propstat, "prop");
-			if (!prop) continue;
+		auto parse_prop = [&](const tinyxml2::XMLElement *prop) {
+			if (!prop) return;
 
 			const tinyxml2::XMLElement *rt = findFirstChildByLocalName(prop, "resourcetype");
 			if (rt) {
@@ -454,6 +471,11 @@ bool CWEBDAVFS::parsePropfindXml(const std::string &xml, const std::string &requ
 				if (findFirstChildByLocalName(rt, "collection") != nullptr) {
 					is_dir = true;
 				}
+			}
+
+			const tinyxml2::XMLElement *ct = findFirstChildByLocalName(prop, "getcontenttype");
+			if (ct && ct->GetText()) {
+				content_type = toLowerStr(trimStr(ct->GetText()));
 			}
 
 			const tinyxml2::XMLElement *cl = findFirstChildByLocalName(prop, "getcontentlength");
@@ -472,9 +494,30 @@ bool CWEBDAVFS::parsePropfindXml(const std::string &xml, const std::string &requ
 				time_t t = parseWebDAVDate(cd->GetText());
 				if (t > 0) ctime_val = t;
 			}
+		};
+
+		bool saw_propstat = false;
+		for (const tinyxml2::XMLElement *propstat = resp->FirstChildElement(); propstat != nullptr; propstat = propstat->NextSiblingElement()) {
+			if (xmlLocalName(propstat->Name()) != "propstat") {
+				continue;
+			}
+			saw_propstat = true;
+
+			const tinyxml2::XMLElement *status_el = findFirstChildByLocalName(propstat, "status");
+			if (status_el && status_el->GetText()) {
+				if (!isHttp2xxStatus(status_el->GetText())) {
+					continue;
+				}
+			}
+
+			parse_prop(findFirstChildByLocalName(propstat, "prop"));
 		}
 
-		if (!has_resourcetype && href_ends_with_slash) {
+		if (!saw_propstat) {
+			parse_prop(findFirstChildByLocalName(resp, "prop"));
+		}
+
+		if (!has_resourcetype && (href_ends_with_slash || content_type == "httpd/unix-directory")) {
 			is_dir = true;
 		}
 		if (mtime == 0 && ctime_val > 0) {
@@ -492,7 +535,7 @@ bool CWEBDAVFS::parsePropfindXml(const std::string &xml, const std::string &requ
 		st.st_ctime = (ctime_val > 0) ? ctime_val : mtime;
 
 		// Check if this entry is the requested resource itself
-		if (decoded_href == req_norm) {
+		if (is_relative_self || decoded_href == req_norm || (!eff_norm.empty() && decoded_href == eff_norm)) {
 			if (self_entry) {
 				self_entry->fullpathname = int_dir_norm;
 				self_entry->st = st;
@@ -702,6 +745,7 @@ void CWEBDAVFS::configureCommonCurl(CURL *curl) const {
 	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
 	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
 	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(curl, CURLOPT_POSTREDIR, CURL_REDIR_POST_ALL);
 	curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
 	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 	curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
@@ -715,11 +759,14 @@ void CWEBDAVFS::configureCommonCurl(CURL *curl) const {
 	}
 }
 
-bool CWEBDAVFS::performPropfind(const std::string &url, int depth, std::string &response_body, long &http_code) {
-	auto run_once = [&](long auth_mode, std::string &www_auth_out) -> CURLcode {
+bool CWEBDAVFS::performPropfind(const std::string &url, int depth, std::string &response_body, long &http_code, std::string *effective_url_out) {
+	auto run_once = [&](long auth_mode, const char *xml_body, std::string &www_auth_out) -> CURLcode {
 		response_body.clear();
 		http_code = 0;
 		www_auth_out.clear();
+		if (effective_url_out) {
+			effective_url_out->clear();
+		}
 
 		CURL *curl = curl_easy_init();
 		if (!curl) {
@@ -733,8 +780,8 @@ bool CWEBDAVFS::performPropfind(const std::string &url, int depth, std::string &
 		}
 		curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
 		curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PROPFIND");
-		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, PROPFIND_BODY);
-		curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(std::strlen(PROPFIND_BODY)));
+		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, xml_body);
+		curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(std::strlen(xml_body)));
 		curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, stringWriteCallback);
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response_body);
@@ -761,6 +808,12 @@ bool CWEBDAVFS::performPropfind(const std::string &url, int depth, std::string &
 
 		CURLcode res = curl_easy_perform(curl);
 		curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+		if (effective_url_out) {
+			char *eff_url = nullptr;
+			if (curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &eff_url) == CURLE_OK && eff_url) {
+				*effective_url_out = eff_url;
+			}
+		}
 
 		curl_slist_free_all(headers);
 		curl_easy_cleanup(curl);
@@ -768,14 +821,19 @@ bool CWEBDAVFS::performPropfind(const std::string &url, int depth, std::string &
 	};
 
 	std::string www_auth;
-	CURLcode res = run_once(http_auth_mode, www_auth);
+	CURLcode res = run_once(http_auth_mode, PROPFIND_BODY, www_auth);
 
 	// If preemptive Basic auth gets 401 and server offers Digest/NTLM, switch and retry
 	if (res == CURLE_OK && http_code == 401 && http_auth_mode == CURLAUTH_BASIC &&
 	    (!username.empty() || !password.empty()) &&
 	    (www_auth.find("digest") != std::string::npos || www_auth.find("ntlm") != std::string::npos)) {
 		http_auth_mode = (www_auth.find("digest") != std::string::npos) ? CURLAUTH_DIGEST : CURLAUTH_ANY;
-		res = run_once(http_auth_mode, www_auth);
+		res = run_once(http_auth_mode, PROPFIND_BODY, www_auth);
+	}
+
+	// Fallback to <D:allprop/> if server rejects explicit <D:prop> list with HTTP 400
+	if (res == CURLE_OK && http_code == 400) {
+		res = run_once(http_auth_mode, PROPFIND_ALLPROP_BODY, www_auth);
 	}
 
 	if (res != CURLE_OK) {
@@ -933,12 +991,21 @@ bool CWEBDAVFS::listDirectory(const std::string &internal_dir_path, std::vector<
 
 	std::string body;
 	long http_code = 0;
-	if (!performPropfind(url, 1, body, http_code)) {
-		return false;
+	std::string effective_url;
+	if (!performPropfind(url, 1, body, http_code, &effective_url)) {
+		if (norm_dir != "/") {
+			std::string url_no_slash = buildRemoteUrl(norm_dir, false);
+			if (!performPropfind(url_no_slash, 1, body, http_code, &effective_url)) {
+				return false;
+			}
+		} else {
+			return false;
+		}
 	}
 
 	std::string req_remote = (norm_dir == "/") ? (base_remote_path.empty() ? "/" : base_remote_path) : (base_remote_path + norm_dir);
-	if (!parsePropfindXml(body, req_remote, norm_dir, out_entries, nullptr)) {
+	std::string eff_remote = effective_url.empty() ? "" : percentDecode(extractPathFromUrlOrHref(effective_url));
+	if (!parsePropfindXml(body, req_remote, norm_dir, out_entries, nullptr, eff_remote)) {
 		errormsg = "Failed to parse WebDAV PROPFIND XML";
 		return false;
 	}
@@ -972,11 +1039,13 @@ int CWEBDAVFS::statPath(const std::string &internal_path, struct stat *st) {
 	std::string url = buildRemoteUrl(norm, false);
 	std::string body;
 	long http_code = 0;
-	if (performPropfind(url, 0, body, http_code)) {
+	std::string effective_url;
+	if (performPropfind(url, 0, body, http_code, &effective_url)) {
 		std::vector<WebDAVDirEntry> dummy;
 		WebDAVDirEntry self_entry;
 		std::string req_remote = base_remote_path + norm;
-		if (parsePropfindXml(body, req_remote, norm, dummy, &self_entry) && self_entry.st.st_mode != 0) {
+		std::string eff_remote = effective_url.empty() ? "" : percentDecode(extractPathFromUrlOrHref(effective_url));
+		if (parsePropfindXml(body, req_remote, norm, dummy, &self_entry, eff_remote) && self_entry.st.st_mode != 0) {
 			*st = self_entry.st;
 			return 0;
 		}
@@ -1431,8 +1500,8 @@ int CWEBDAVFS::webdavfs_dirnext(struct _reent *r, DIR_ITER *dirState, char *file
 	}
 
 	const WebDAVDirEntry &entry = dh->entries[dh->diridx++];
-	std::memset(filename, 0, NAME_MAX);
-	std::strncpy(filename, entry.name.c_str(), NAME_MAX - 1);
+	std::memset(filename, 0, NAME_MAX + 1);
+	std::strncpy(filename, entry.name.c_str(), NAME_MAX);
 	if (filestat) {
 		*filestat = entry.st;
 	}

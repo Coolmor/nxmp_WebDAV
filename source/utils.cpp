@@ -129,19 +129,32 @@ namespace Utility{
 	}
 	
 	void setMediaExtensions(std::vector<std::string> myext){
-		if(myext.size()==0){
+		std::vector<std::string> cleaned;
+		for(auto ext : myext){
+			ext = trim(ext);
+			if(ext.empty()) continue;
+			if(ext[0] != '.') ext = "." + ext;
+			cleaned.push_back(ext);
+		}
+		// Treat a list containing only ".pdf" (from previous buggy default) or empty list as default media extensions
+		if(cleaned.empty() || (cleaned.size() == 1 && toLower(cleaned[0]) == ".pdf")){
 			supportedExtensions = {
 					".8svx",
 					".aac",
 					".ac3",
 					".aif",
+					".aiff",
+					".ape",
 					".asf",
 					".avi",
 					".dv",
+					".divx",
 					".flv",
+					".f4v",
 					".m2ts",
 					".m2v",
 					".m4a",
+					".m4v",
 					".mkv",
 					".mov",
 					".mp3",
@@ -150,31 +163,54 @@ namespace Utility{
 					".mpg",
 					".mts",
 					".ogg",
+					".ogm",
+					".ogv",
+					".opus",
+					".rm",
 					".rmvb",
 					".swf",
+					".tp",
+					".trp",
 					".ts",
 					".vob",
 					".wav",
 					".wma",
 					".wmv",
 					".flac",
+					".3gp",
+					".3g2",
 					".m3u",
 					".m3u8",
+					".pls",
 					".webm",
 					".jpg",
+					".jpeg",
 					".gif",
 					".png",
+					".bmp",
+					".webp",
 					".iso",
 					".zip",
 					".tar",
 					".rar",
+					".7z",
 					".gz",
 					".cbr",
-					".cbz"
-
+					".cbz",
+					".pdf"
 			};
 		}else{
-			supportedExtensions = myext;
+			supportedExtensions = cleaned;
+			bool has_pdf = false;
+			for(const auto &e : supportedExtensions){
+				if(toLower(e) == ".pdf"){
+					has_pdf = true;
+					break;
+				}
+			}
+			if(!has_pdf){
+				supportedExtensions.push_back(".pdf");
+			}
 		}
 	}
 	

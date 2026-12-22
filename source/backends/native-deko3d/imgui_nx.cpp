@@ -1231,66 +1231,124 @@ bool imgui::nx::init(bool latinonly) {
     padInitializeDefault(&s_pad);
 
     auto &io = ImGui::GetIO();
-	
-	u64 languageCode;
-    auto rc = setInitialize ();
-    if (R_FAILED (rc))
-        return false;
 
-    rc = setGetSystemLanguage (&languageCode);
-    setExit ();
-    if (R_FAILED (rc))
-        return false;
-	
-	
-	rc = plInitialize(PlServiceType_User);
+    u64 languageCode = 0;
+    if (R_SUCCEEDED(setInitialize())) {
+        setGetSystemLanguage(&languageCode);
+        setExit();
+    }
+
+    auto rc = plInitialize(PlServiceType_User);
     if (R_FAILED(rc))
         return false;
 
-	
-	std::vector<PlFontData> fonts (PlSharedFontType_Total);
-    s32 numFonts = 0;
-    rc           = plGetSharedFont (languageCode, fonts.data (), fonts.size (), &numFonts);
-    if (R_FAILED (rc))
-        return false;
-    fonts.resize (numFonts);
+    // Non-Kanji base ranges: Latin, Latin-1/Ext (incl. middle dot U+00B7), IPA, Greek, Cyrillic,
+    // general punctuation, currency/math/enclosed symbols, Hiragana/Katakana, fullwidth punctuation.
+    static const ImWchar baseNonKanjiRanges[] = {
+        0x0020, 0x052F,
+        0x1E00, 0x1EFF,
+        0x2000, 0x20CF,
+        0x2100, 0x21FF,
+        0x2200, 0x23FF,
+        0x2460, 0x27BF,
+        0x3000, 0x30FF,
+        0x31F0, 0x31FF,
+        0xFB00, 0xFB06,
+        0xFE10, 0xFE1F,
+        0xFE30, 0xFE6F,
+        0xFF01, 0xFFEF,
+        0xFFFD, 0xFFFD,
+        0,
+    };
 
-    // add fonts
-    ImFontConfig config;
-    config.MergeMode            = false;
-    config.FontDataOwnedByAtlas = false;
-    for (auto const &font : fonts)
-    {
-        io.Fonts->AddFontFromMemoryTTF (font.address, font.size, 20.0f, &config, nxFontRanges);
-        config.MergeMode = true;
-    }
-	
-	{
-        char langStr[9] = {};
-        std::memcpy (langStr, &languageCode, sizeof (languageCode));
-        bool const isChinese = std::strncmp (langStr, "zh", 2) == 0;
-        bool const isKorean  = std::strncmp (langStr, "ko", 2) == 0;
- 
-        if (!isChinese)
-        {
-            PlFontData extra;
-            if (R_SUCCEEDED (plGetSharedFontByType (&extra, PlSharedFontType_ChineseSimplified)))
-                io.Fonts->AddFontFromMemoryTTF (extra.address, extra.size, 20.0f, &config, nxFontRanges);
+    // Nintendo Switch controller buttons & system UI icons (Private Use Area)
+    static const ImWchar nintendoExtRanges[] = {
+        0xE000, 0xE160,
+        0,
+    };
+
+    // Complete CJK Ideographs: Radicals, CJK Symbols/Punctuation fallback, Bopomofo, Enclosed CJK,
+    // CJK Extension A (6,592 chars), all 20,992 CJK Unified Ideographs (0x4E00..0x9FFF),
+    // CJK Compatibility Ideographs, and Fullwidth/Compatibility forms fallback.
+    static const ImWchar cjkIdeographRanges[] = {
+        0x2E80, 0x2FDF,
+        0x3000, 0x303F,
+        0x3100, 0x312F,
+        0x3200, 0x33FF,
+        0x3400, 0x4DBF,
+        0x4E00, 0x9FFF,
+        0xF900, 0xFAFF,
+        0xFE10, 0xFE6F,
+        0xFF01, 0xFFEF,
+        0,
+    };
+
+    // Korean Hangul Jamo & Syllables
+    static const ImWchar koreanRanges[] = {
+        0x3131, 0x318E,
+        0xAC00, 0xD7A3,
+        0,
+    };
+
+    bool hasBaseFont = false;
+    auto addSharedFont = [&](PlSharedFontType type, const ImWchar *ranges, int oversampleH, bool pixelSnapH) {
+        PlFontData font = {};
+        if (R_SUCCEEDED(plGetSharedFontByType(&font, type)) && font.address != nullptr && font.size > 100) {
+            ImFontConfig cfg;
+            cfg.MergeMode            = hasBaseFont;
+            cfg.FontDataOwnedByAtlas = false;
+            cfg.OversampleH          = oversampleH;
+            cfg.OversampleV          = 1;
+            cfg.PixelSnapH           = pixelSnapH;
+            if (io.Fonts->AddFontFromMemoryTTF(font.address, font.size, 20.0f, &cfg, ranges) != nullptr) {
+                hasBaseFont = true;
+            }
         }
-        if (!isKorean)
-        {
-            PlFontData extra;
-            if (R_SUCCEEDED (plGetSharedFontByType (&extra, PlSharedFontType_KO)))
-                io.Fonts->AddFontFromMemoryTTF (extra.address, extra.size, 20.0f, &config, nxFontRanges);
+    };
+
+    addSharedFont(PlSharedFontType_Standard, baseNonKanjiRanges, 2, false);
+    addSharedFont(PlSharedFontType_NintendoExt, nintendoExtRanges, 2, false);
+
+    if (!latinonly) {
+        char langStr[16] = {};
+        std::memcpy(langStr, &languageCode, sizeof(languageCode));
+        bool const isJapanese    = std::strncmp(langStr, "ja", 2) == 0;
+        bool const isTradChinese = (std::strstr(langStr, "Hant") != nullptr ||
+                                    std::strncmp(langStr, "zh-TW", 5) == 0 ||
+                                    std::strncmp(langStr, "zh-HK", 5) == 0);
+
+        if (isJapanese) {
+            addSharedFont(PlSharedFontType_Standard, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_ChineseSimplified, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_ExtChineseSimplified, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_ChineseTraditional, cjkIdeographRanges, 1, true);
+        } else if (isTradChinese) {
+            addSharedFont(PlSharedFontType_ChineseTraditional, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_ChineseSimplified, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_ExtChineseSimplified, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_Standard, cjkIdeographRanges, 1, true);
+        } else {
+            addSharedFont(PlSharedFontType_ChineseSimplified, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_ExtChineseSimplified, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_ChineseTraditional, cjkIdeographRanges, 1, true);
+            addSharedFont(PlSharedFontType_Standard, cjkIdeographRanges, 1, true);
         }
+
+        addSharedFont(PlSharedFontType_KO, koreanRanges, 1, true);
     }
 
-    // build font atlas
+    if (!hasBaseFont) {
+        io.Fonts->AddFontDefault();
+    }
+
+    // Build 4096-wide font atlas and release temporary TTF input copies (~37 MB)
+    io.Fonts->TexDesiredWidth = 4096;
     io.Fonts->Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight | ImFontAtlasFlags_NoMouseCursors;
-    io.Fonts->Build ();
-	
-	plExit();
-	
+    io.Fonts->Build();
+    io.Fonts->ClearInputData();
+
+    plExit();
+
     auto &style = ImGui::GetStyle();
     style.WindowRounding = 0.0f;
 

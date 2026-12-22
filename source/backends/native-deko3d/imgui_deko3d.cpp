@@ -345,6 +345,7 @@ void imgui::deko3d::init (dk::UniqueDevice &device_,
 	        .setFlags (DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached)
 	        .create ();
 	std::memcpy (memBlock.getCpuAddr (), pixels, width * height);
+	io.Fonts->ClearTexData ();
 
 	// initialize sampler descriptor
 	samplerDescriptor_.initialize (
