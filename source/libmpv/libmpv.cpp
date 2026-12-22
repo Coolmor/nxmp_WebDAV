@@ -3,6 +3,7 @@
 #include "libmpv.h"
 #include "utils.h"
 #include "SwitchSys.h"
+#include "subfonts.h"
 
 
 bool codecSort(const decoderlist_struct &a, const decoderlist_struct &b) {
@@ -40,6 +41,25 @@ libMpv::libMpv(const std::string &configDir) {
 	mpv_set_option_string(handle, "sub-border-size", "3");
 	mpv_set_option_string(handle, "sub-shadow-offset", "1");
 	mpv_set_option_string(handle, "sub-shadow-color", "0.0/0.0/0.0/0.25");
+	
+	// CJK subtitle fonts: libass on Switch has no system font provider, so export the
+	// Switch shared fonts (zh-CN/zh-TW/Std/KO) and use them as default + fallback family.
+	// Users can still override sub-font in mpv/mpv.conf or drop extra fonts into the fonts dir.
+	{
+		bool fontsOk = SubFonts::ensureSubtitleFonts();
+		NXLOG::DEBUGLOG("SubFonts: system fonts export %s\n", fontsOk ? "ok" : "failed");
+		const char *fontOpts[][2] = {
+			{"sub-fonts-dir", SubFonts::FONTS_DIR},
+			{"osd-fonts-dir", SubFonts::FONTS_DIR},
+			{"sub-font", SubFonts::FAMILY},
+			{"osd-font", SubFonts::FAMILY},
+			{"embeddedfonts", "yes"},
+		};
+		for (auto &o : fontOpts) {
+			int err = mpv_set_option_string(handle, o[0], o[1]);
+			if (err < 0) NXLOG::DEBUGLOG("MPV option %s failed: %s\n", o[0], mpv_error_string(err));
+		}
+	}
 	
 	mpv_set_option_string(handle, "reset-on-next-file", "pause");
 	
