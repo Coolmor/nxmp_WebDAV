@@ -5,11 +5,17 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <sys/socket.h>
+#include <thread>
+
+#ifdef __SWITCH__
+extern bool g_application_mode;
+#endif
 
 namespace {
 
@@ -147,15 +153,29 @@ static bool isHttp2xxStatus(const std::string &status_raw) {
 	return (code >= 200 && code < 300);
 }
 
-static constexpr size_t WEBDAV_MAX_SKIP_BYTES = 1024 * 1024;
-static constexpr size_t WEBDAV_BUF_COMPACT_THRESHOLD = 1024 * 1024;
+static constexpr size_t WEBDAV_MAX_SKIP_BYTES = 2 * 1024 * 1024;
+static constexpr size_t WEBDAV_RING_LOW_WATER = 512 * 1024;
 static constexpr long WEBDAV_CURL_BUFFER_SIZE = 524288L;
+
+static size_t defaultRingCapacity() {
+#ifdef __SWITCH__
+	return g_application_mode ? (16 * 1024 * 1024) : (4 * 1024 * 1024);
+#else
+	return 4 * 1024 * 1024;
+#endif
+}
 
 static int webdavSockoptCallback(void *, curl_socket_t curlfd, curlsocktype) {
 	int rcvbuf = 1024 * 1024;
 	setsockopt(curlfd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
 	return CURL_SOCKOPT_OK;
 }
+
+struct WebDAVAuthSnapshot {
+	long http_auth_mode = CURLAUTH_BASIC;
+	std::string username;
+	std::string password;
+};
 
 } // namespace
 
@@ -168,17 +188,33 @@ struct WebDAVFileHandle {
 	std::string url;
 	struct stat st = {};
 	off_t logical_offset = 0;
-	off_t stream_offset = 0;
+	off_t stream_read_offset = 0;
 
 	CURLM *multi = nullptr;
 	CURL *easy = nullptr;
 	bool easy_in_multi = false;
 	bool stream_active = false;
-	bool stream_eof = false;
-
-	std::vector<uint8_t> buf;
-	size_t buf_head = 0;
 	long last_http_code = 0;
+
+	// Ring buffer & background prefetch synchronization
+	std::mutex ring_mutex;
+	std::condition_variable ring_cv;
+	std::vector<uint8_t> ring_buf;
+	size_t ring_cap = 0;
+	size_t ring_head = 0;
+	size_t ring_tail = 0;
+	size_t ring_count = 0;
+	bool stream_eof = false;
+	bool stream_error = false;
+	int stream_errno = 0;
+	off_t stream_produced_offset = 0;
+
+	// Overflow staging buffer touched exclusively by prefetch_thread
+	std::vector<uint8_t> overflow;
+	size_t overflow_head = 0;
+
+	std::thread prefetch_thread;
+	std::atomic<bool> stop_flag{false};
 
 	std::mutex file_mutex;
 	uint64_t open_gen = 0;
@@ -186,6 +222,8 @@ struct WebDAVFileHandle {
 	WebDAVFileHandle() = default;
 
 	~WebDAVFileHandle() {
+		stop_flag.store(true, std::memory_order_release);
+		ring_cv.notify_all();
 		std::scoped_lock lk(file_mutex);
 		stopStream();
 		if (easy) {
@@ -198,16 +236,335 @@ struct WebDAVFileHandle {
 		}
 	}
 
-	void stopStream() {
+	bool isAborted() const {
+		return stop_flag.load(std::memory_order_acquire) ||
+			(g_webdav_abort_gen.load(std::memory_order_acquire) != open_gen);
+	}
+
+	void ensureRingAllocated() {
+		if (ring_cap > 0) return;
+		size_t cap = defaultRingCapacity();
+		off_t fsize = st.st_size;
+		if (fsize > 0) {
+			size_t min_cap = 64 * 1024;
+			if (static_cast<uint64_t>(fsize) < cap) {
+				cap = std::max(min_cap, static_cast<size_t>(fsize));
+			}
+		}
+		ring_buf.resize(cap);
+		ring_cap = cap;
+		ring_head = 0;
+		ring_tail = 0;
+		ring_count = 0;
+	}
+
+	// Must be called with ring_mutex held. Returns bytes actually written.
+	size_t ringWriteLocked(const uint8_t *src, size_t n) {
+		size_t space = ring_cap - ring_count;
+		size_t w = std::min(n, space);
+		if (w == 0) return 0;
+		size_t first = std::min(w, ring_cap - ring_tail);
+		std::memcpy(ring_buf.data() + ring_tail, src, first);
+		if (w > first) {
+			std::memcpy(ring_buf.data(), src + first, w - first);
+		}
+		ring_tail = (ring_tail + w) % ring_cap;
+		ring_count += w;
+		return w;
+	}
+
+	// Must be called with ring_mutex held. Returns bytes actually read.
+	size_t ringReadLocked(uint8_t *dst, size_t n) {
+		size_t r = std::min(n, ring_count);
+		if (r == 0) return 0;
+		size_t first = std::min(r, ring_cap - ring_head);
+		std::memcpy(dst, ring_buf.data() + ring_head, first);
+		if (r > first) {
+			std::memcpy(dst + first, ring_buf.data(), r - first);
+		}
+		ring_head = (ring_head + r) % ring_cap;
+		ring_count -= r;
+		return r;
+	}
+
+	// Must be called with ring_mutex held. Returns bytes discarded.
+	size_t ringDiscardLocked(size_t n) {
+		size_t d = std::min(n, ring_count);
+		if (d == 0) return 0;
+		ring_head = (ring_head + d) % ring_cap;
+		ring_count -= d;
+		return d;
+	}
+
+	void detachEasyLocked() {
 		if (multi && easy && easy_in_multi) {
 			curl_multi_remove_handle(multi, easy);
 			easy_in_multi = false;
 		}
-		stream_active = false;
-		stream_eof = false;
-		buf.clear();
-		buf_head = 0;
 		last_http_code = 0;
+	}
+
+	// Must be called with file_mutex held (or from destructor under file_mutex).
+	void stopStream() {
+		stop_flag.store(true, std::memory_order_release);
+		ring_cv.notify_all();
+		if (prefetch_thread.joinable()) {
+			prefetch_thread.join();
+		}
+		detachEasyLocked();
+		{
+			std::scoped_lock rlk(ring_mutex);
+			ring_head = 0;
+			ring_tail = 0;
+			ring_count = 0;
+			stream_eof = false;
+			stream_error = false;
+			stream_errno = 0;
+		}
+		overflow.clear();
+		overflow_head = 0;
+		stream_active = false;
+		stop_flag.store(false, std::memory_order_release);
+	}
+
+	void startStream(off_t start_offset, const WebDAVAuthSnapshot &auth) {
+		stopStream();
+		ensureRingAllocated();
+		{
+			std::scoped_lock rlk(ring_mutex);
+			ring_head = 0;
+			ring_tail = 0;
+			ring_count = 0;
+			stream_eof = false;
+			stream_error = false;
+			stream_errno = 0;
+			stream_produced_offset = start_offset;
+		}
+		stream_read_offset = start_offset;
+		stop_flag.store(false, std::memory_order_release);
+		stream_active = true;
+		prefetch_thread = std::thread(&WebDAVFileHandle::prefetchLoop, this, start_offset, auth);
+	}
+
+	void prefetchLoop(off_t initial_offset, WebDAVAuthSnapshot auth) {
+		off_t next_offset = initial_offset;
+		bool need_notify = false;
+		(void)need_notify;
+
+		auto setup_curl = [&](off_t offset) -> bool {
+			detachEasyLocked();
+			curl_easy_reset(easy);
+			curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
+			curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 0L);
+			curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+			curl_easy_setopt(easy, CURLOPT_POSTREDIR, CURL_REDIR_POST_ALL);
+			curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 10L);
+			curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
+			curl_easy_setopt(easy, CURLOPT_TCP_KEEPALIVE, 1L);
+			curl_easy_setopt(easy, CURLOPT_TCP_NODELAY, 1L);
+			curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 15L);
+			curl_easy_setopt(easy, CURLOPT_USERAGENT, "NXMP/0.9.4");
+			if (!auth.username.empty() || !auth.password.empty()) {
+				curl_easy_setopt(easy, CURLOPT_HTTPAUTH, auth.http_auth_mode);
+				curl_easy_setopt(easy, CURLOPT_USERNAME, auth.username.c_str());
+				curl_easy_setopt(easy, CURLOPT_PASSWORD, auth.password.c_str());
+			}
+
+			curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
+			curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
+			curl_easy_setopt(easy, CURLOPT_BUFFERSIZE, WEBDAV_CURL_BUFFER_SIZE);
+			curl_easy_setopt(easy, CURLOPT_SOCKOPTFUNCTION, webdavSockoptCallback);
+			curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
+			curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 30L);
+			curl_easy_setopt(easy, CURLOPT_HEADERFUNCTION, WebDAVFileHandle::headerCallback);
+			curl_easy_setopt(easy, CURLOPT_HEADERDATA, this);
+			curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, WebDAVFileHandle::writeCallback);
+			curl_easy_setopt(easy, CURLOPT_WRITEDATA, this);
+			if (offset > 0) {
+				curl_easy_setopt(easy, CURLOPT_RESUME_FROM_LARGE, static_cast<curl_off_t>(offset));
+			}
+
+			overflow.clear();
+			overflow_head = 0;
+			last_http_code = 0;
+
+			CURLMcode mc = curl_multi_add_handle(multi, easy);
+			if (mc != CURLM_OK) {
+				return false;
+			}
+			easy_in_multi = true;
+			return true;
+		};
+
+		auto flush_overflow = [&]() -> bool {
+			if (overflow_head >= overflow.size()) return true;
+			size_t written = 0;
+			{
+				std::scoped_lock rlk(ring_mutex);
+				size_t rem = overflow.size() - overflow_head;
+				written = ringWriteLocked(overflow.data() + overflow_head, rem);
+				overflow_head += written;
+				stream_produced_offset += static_cast<off_t>(written);
+			}
+			if (written > 0) {
+				ring_cv.notify_one();
+			}
+			if (overflow_head >= overflow.size()) {
+				overflow.clear();
+				overflow_head = 0;
+				return true;
+			}
+			return false;
+		};
+
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			if (isAborted()) {
+				detachEasyLocked();
+				std::scoped_lock rlk(ring_mutex);
+				stream_error = true;
+				stream_errno = EINTR;
+				stream_eof = true;
+				ring_cv.notify_all();
+				return;
+			}
+
+			if (!setup_curl(next_offset)) {
+				std::scoped_lock rlk(ring_mutex);
+				stream_error = true;
+				stream_errno = EIO;
+				stream_eof = true;
+				ring_cv.notify_all();
+				return;
+			}
+
+			bool done = false;
+			CURLcode done_res = CURLE_OK;
+
+			while (!isAborted() && !done) {
+				// Backpressure: wait until overflow is flushed and ring has free space
+				if (!flush_overflow()) {
+					std::unique_lock<std::mutex> rlk(ring_mutex);
+					ring_cv.wait_for(rlk, std::chrono::milliseconds(50), [&]() {
+						return isAborted() || (ring_cap - ring_count) > 0;
+					});
+					continue;
+				}
+				{
+					size_t low_water = std::min(WEBDAV_RING_LOW_WATER, ring_cap / 2);
+					std::unique_lock<std::mutex> rlk(ring_mutex);
+					if ((ring_cap - ring_count) < low_water) {
+						ring_cv.wait_for(rlk, std::chrono::milliseconds(50), [&]() {
+							return isAborted() || (ring_cap - ring_count) >= low_water;
+						});
+						continue;
+					}
+				}
+
+				int still_running = 0;
+				CURLMcode mc = curl_multi_perform(multi, &still_running);
+				if (mc != CURLM_OK) {
+					done = true;
+					done_res = CURLE_RECV_ERROR;
+					break;
+				}
+
+				int msgs_left = 0;
+				while (CURLMsg *msg = curl_multi_info_read(multi, &msgs_left)) {
+					if (msg->msg == CURLMSG_DONE && msg->easy_handle == easy) {
+						done = true;
+						done_res = msg->data.result;
+					}
+				}
+
+				if (done || still_running == 0) {
+					done = true;
+					break;
+				}
+
+				// If callback spilled into overflow, pause polling until reader drains ring
+				if (overflow_head < overflow.size()) {
+					continue;
+				}
+
+				CURLMcode poll_rc = curl_multi_poll(multi, nullptr, 0, 50, nullptr);
+				if (poll_rc != CURLM_OK) {
+					done = true;
+					done_res = CURLE_RECV_ERROR;
+					break;
+				}
+			}
+
+			// Flush any remaining staged bytes into the ring buffer before finishing/retrying
+			while (!isAborted() && !flush_overflow()) {
+				std::unique_lock<std::mutex> rlk(ring_mutex);
+				ring_cv.wait_for(rlk, std::chrono::milliseconds(50), [&]() {
+					return isAborted() || (ring_cap - ring_count) > 0;
+				});
+			}
+
+			if (isAborted()) {
+				detachEasyLocked();
+				std::scoped_lock rlk(ring_mutex);
+				stream_error = true;
+				stream_errno = EINTR;
+				stream_eof = true;
+				ring_cv.notify_all();
+				return;
+			}
+
+			off_t cur_produced = 0;
+			off_t file_size = 0;
+			{
+				std::scoped_lock rlk(ring_mutex);
+				cur_produced = stream_produced_offset;
+				file_size = st.st_size;
+			}
+
+			long resp_code = 0;
+			curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &resp_code);
+			detachEasyLocked();
+
+			if (done_res == CURLE_OK) {
+				if (attempt == 0 && file_size > 0 && cur_produced < file_size) {
+					// Premature clean EOF (e.g., idle server disconnect) -> retry once
+					next_offset = cur_produced;
+					continue;
+				}
+				std::scoped_lock rlk(ring_mutex);
+				stream_eof = true;
+				ring_cv.notify_all();
+				return;
+			}
+
+			if (resp_code == 416) {
+				std::scoped_lock rlk(ring_mutex);
+				stream_eof = true;
+				ring_cv.notify_all();
+				return;
+			}
+
+			// Do not retry permanent 4xx errors (except 408/429)
+			if (resp_code >= 400 && resp_code < 500 && resp_code != 408 && resp_code != 429) {
+				std::scoped_lock rlk(ring_mutex);
+				stream_error = true;
+				stream_errno = (resp_code == 404) ? ENOENT : EACCES;
+				stream_eof = true;
+				ring_cv.notify_all();
+				return;
+			}
+
+			if (attempt == 0) {
+				next_offset = cur_produced;
+				continue;
+			}
+
+			std::scoped_lock rlk(ring_mutex);
+			stream_error = true;
+			stream_errno = EIO;
+			stream_eof = true;
+			ring_cv.notify_all();
+			return;
+		}
 	}
 
 	static size_t headerCallback(char *buffer, size_t size, size_t nitems, void *userdata) {
@@ -226,25 +583,31 @@ struct WebDAVFileHandle {
 		}
 
 		// Only update file size from final 200/206 responses (ignore 3xx redirect headers!)
-		if (fh->st.st_size <= 0) {
-			std::string lower = toLowerStr(line);
-			if (fh->last_http_code == 206 && lower.rfind("content-range:", 0) == 0) {
-				size_t slash = line.find('/');
-				if (slash != std::string::npos) {
-					std::string total_str = trimStr(line.substr(slash + 1));
-					if (!total_str.empty() && total_str != "*") {
-						unsigned long long total = std::strtoull(total_str.c_str(), nullptr, 10);
-						if (total > 0) {
-							fh->st.st_size = static_cast<off_t>(total);
-						}
+		std::string lower = toLowerStr(line);
+		off_t detected_size = 0;
+		if (fh->last_http_code == 206 && lower.rfind("content-range:", 0) == 0) {
+			size_t slash = line.find('/');
+			if (slash != std::string::npos) {
+				std::string total_str = trimStr(line.substr(slash + 1));
+				if (!total_str.empty() && total_str != "*") {
+					unsigned long long total = std::strtoull(total_str.c_str(), nullptr, 10);
+					if (total > 0) {
+						detected_size = static_cast<off_t>(total);
 					}
 				}
-			} else if (fh->last_http_code == 200 && lower.rfind("content-length:", 0) == 0) {
-				std::string len_str = trimStr(line.substr(15));
-				unsigned long long clen = std::strtoull(len_str.c_str(), nullptr, 10);
-				if (clen > 0) {
-					fh->st.st_size = static_cast<off_t>(clen);
-				}
+			}
+		} else if (fh->last_http_code == 200 && lower.rfind("content-length:", 0) == 0) {
+			std::string len_str = trimStr(line.substr(15));
+			unsigned long long clen = std::strtoull(len_str.c_str(), nullptr, 10);
+			if (clen > 0) {
+				detected_size = static_cast<off_t>(clen);
+			}
+		}
+
+		if (detected_size > 0) {
+			std::scoped_lock rlk(fh->ring_mutex);
+			if (fh->st.st_size <= 0) {
+				fh->st.st_size = detected_size;
 			}
 		}
 
@@ -255,17 +618,29 @@ struct WebDAVFileHandle {
 		size_t realsize = size * nmemb;
 		auto *fh = static_cast<WebDAVFileHandle *>(userdata);
 
-		// Discard body of HTTP 3xx redirect responses (e.g. Alist/OpenList 302 HTML page)
-		if (fh->last_http_code >= 300 && fh->last_http_code < 400) {
-			return realsize;
-		}
-		if (fh->last_http_code >= 400) {
+		// Discard body of HTTP 3xx/4xx/5xx responses
+		if (fh->last_http_code >= 300) {
 			return realsize;
 		}
 
 		if (realsize > 0) {
 			const auto *bytes = static_cast<const uint8_t *>(contents);
-			fh->buf.insert(fh->buf.end(), bytes, bytes + realsize);
+			if (fh->overflow_head < fh->overflow.size()) {
+				fh->overflow.insert(fh->overflow.end(), bytes, bytes + realsize);
+				return realsize;
+			}
+			size_t written = 0;
+			{
+				std::scoped_lock rlk(fh->ring_mutex);
+				written = fh->ringWriteLocked(bytes, realsize);
+				fh->stream_produced_offset += static_cast<off_t>(written);
+			}
+			if (written > 0) {
+				fh->ring_cv.notify_one();
+			}
+			if (written < realsize) {
+				fh->overflow.insert(fh->overflow.end(), bytes + written, bytes + realsize);
+			}
 		}
 		return realsize;
 	}
@@ -1095,7 +1470,7 @@ WebDAVFileHandle *CWEBDAVFS::openFileHandle(const std::string &internal_path, in
 	fh->url = buildRemoteUrl(norm, false);
 	fh->st = st;
 	fh->logical_offset = 0;
-	fh->stream_offset = 0;
+	fh->stream_read_offset = 0;
 	fh->open_gen = g_webdav_abort_gen.load(std::memory_order_acquire);
 	fh->multi = curl_multi_init();
 	fh->easy = curl_easy_init();
@@ -1125,6 +1500,11 @@ off_t CWEBDAVFS::seekFileHandle(WebDAVFileHandle *handle, off_t pos, int whence,
 	}
 
 	std::scoped_lock lk(handle->file_mutex);
+	off_t fsize = 0;
+	{
+		std::scoped_lock rlk(handle->ring_mutex);
+		fsize = handle->st.st_size;
+	}
 	off_t base = 0;
 	switch (whence) {
 		case SEEK_SET:
@@ -1134,7 +1514,7 @@ off_t CWEBDAVFS::seekFileHandle(WebDAVFileHandle *handle, off_t pos, int whence,
 			base = handle->logical_offset;
 			break;
 		case SEEK_END:
-			base = handle->st.st_size;
+			base = fsize;
 			break;
 		default:
 			out_errno = EINVAL;
@@ -1154,6 +1534,7 @@ off_t CWEBDAVFS::seekFileHandle(WebDAVFileHandle *handle, off_t pos, int whence,
 int CWEBDAVFS::fstatFileHandle(WebDAVFileHandle *handle, struct stat *st) {
 	if (!handle || !st) return -EBADF;
 	std::scoped_lock lk(handle->file_mutex);
+	std::scoped_lock rlk(handle->ring_mutex);
 	*st = handle->st;
 	return 0;
 }
@@ -1170,267 +1551,131 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 
 	std::scoped_lock lk(handle->file_mutex);
 
-	auto is_aborted = [&]() -> bool {
-		return g_webdav_abort_gen.load(std::memory_order_acquire) != handle->open_gen;
-	};
-
-	if (is_aborted()) {
+	if (handle->isAborted()) {
 		handle->stopStream();
 		out_errno = EINTR;
 		return -1;
 	}
 
-	if (handle->st.st_size > 0 && handle->logical_offset >= handle->st.st_size) {
-		return 0;
+	{
+		std::scoped_lock rlk(handle->ring_mutex);
+		if (handle->st.st_size > 0 && handle->logical_offset >= handle->st.st_size) {
+			return 0;
+		}
 	}
 
-	auto start_stream_at = [&](off_t offset) -> bool {
-		handle->stopStream();
-		curl_easy_reset(handle->easy);
-		configureCommonCurl(handle->easy);
+	WebDAVAuthSnapshot auth{http_auth_mode, username, password};
 
-		curl_easy_setopt(handle->easy, CURLOPT_URL, handle->url.c_str());
-		curl_easy_setopt(handle->easy, CURLOPT_FAILONERROR, 1L);
-		curl_easy_setopt(handle->easy, CURLOPT_BUFFERSIZE, WEBDAV_CURL_BUFFER_SIZE);
-		curl_easy_setopt(handle->easy, CURLOPT_SOCKOPTFUNCTION, webdavSockoptCallback);
-		curl_easy_setopt(handle->easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
-		curl_easy_setopt(handle->easy, CURLOPT_LOW_SPEED_TIME, 30L);
-		curl_easy_setopt(handle->easy, CURLOPT_HEADERFUNCTION, WebDAVFileHandle::headerCallback);
-		curl_easy_setopt(handle->easy, CURLOPT_HEADERDATA, handle);
-		curl_easy_setopt(handle->easy, CURLOPT_WRITEFUNCTION, WebDAVFileHandle::writeCallback);
-		curl_easy_setopt(handle->easy, CURLOPT_WRITEDATA, handle);
-
-		if (offset > 0) {
-			curl_easy_setopt(handle->easy, CURLOPT_RESUME_FROM_LARGE, static_cast<curl_off_t>(offset));
-		}
-
-		CURLMcode mc = curl_multi_add_handle(handle->multi, handle->easy);
-		if (mc != CURLM_OK) {
-			return false;
-		}
-		handle->easy_in_multi = true;
-		handle->stream_active = true;
-		handle->stream_eof = false;
-		handle->stream_offset = offset;
-		handle->buf.clear();
-		handle->buf.reserve(1024 * 1024);
-		handle->buf_head = 0;
-		handle->last_http_code = 0;
-		return true;
-	};
-
-	// Pump curl_multi until at least 1 byte is buffered, or transfer finishes/errors.
-	// Returns: 1 = bytes available, 0 = clean EOF, -1 = error, -2 = aborted
-	auto pump_stream = [&](int &curl_res_out) -> int {
-		curl_res_out = CURLE_OK;
-		while (handle->buf.size() == handle->buf_head) {
-			if (is_aborted()) {
-				handle->stopStream();
-				return -2;
+	// Align stream position to logical_offset using prefetched ring data whenever possible
+	if (handle->stream_active && handle->logical_offset != handle->stream_read_offset) {
+		bool handled = false;
+		if (handle->logical_offset > handle->stream_read_offset) {
+			off_t delta = handle->logical_offset - handle->stream_read_offset;
+			size_t discarded = 0;
+			bool eof_now = false;
+			{
+				std::scoped_lock rlk(handle->ring_mutex);
+				if (delta <= static_cast<off_t>(handle->ring_count)) {
+					discarded = handle->ringDiscardLocked(static_cast<size_t>(delta));
+					handle->stream_read_offset += static_cast<off_t>(discarded);
+					handled = true;
+				} else if (!handle->stream_eof && delta <= static_cast<off_t>(WEBDAV_MAX_SKIP_BYTES)) {
+					discarded = handle->ringDiscardLocked(handle->ring_count);
+					handle->stream_read_offset += static_cast<off_t>(discarded);
+					eof_now = false;
+				} else {
+					eof_now = true;
+				}
 			}
-			if (!handle->stream_active || handle->stream_eof) {
-				return 0;
-			}
-
-			int still_running = 0;
-			CURLMcode mc = curl_multi_perform(handle->multi, &still_running);
-			if (mc != CURLM_OK) {
-				handle->stream_eof = true;
-				return -1;
-			}
-
-			int msgs_left = 0;
-			while (CURLMsg *msg = curl_multi_info_read(handle->multi, &msgs_left)) {
-				if (msg->msg == CURLMSG_DONE && msg->easy_handle == handle->easy) {
-					handle->stream_eof = true;
-					curl_res_out = msg->data.result;
-					if (msg->data.result != CURLE_OK) {
-						long resp_code = 0;
-						curl_easy_getinfo(handle->easy, CURLINFO_RESPONSE_CODE, &resp_code);
-						if (resp_code == 416) {
-							return 0; // Range past EOF
-						}
-						if (handle->buf.size() > handle->buf_head) {
-							return 1;
-						}
+			if (handled) {
+				handle->ring_cv.notify_one();
+			} else if (!eof_now && delta <= static_cast<off_t>(WEBDAV_MAX_SKIP_BYTES)) {
+				// Forward skip within threshold: drain prefetched bytes from active stream
+				while (handle->stream_read_offset < handle->logical_offset) {
+					if (handle->isAborted()) {
+						handle->stopStream();
+						out_errno = EINTR;
 						return -1;
 					}
+					std::unique_lock<std::mutex> rlk(handle->ring_mutex);
+					if (handle->ring_count == 0 && !handle->stream_eof && !handle->stream_error) {
+						handle->ring_cv.wait_for(rlk, std::chrono::milliseconds(50), [&]() {
+							return handle->isAborted() || handle->ring_count > 0 || handle->stream_eof || handle->stream_error;
+						});
+					}
+					if (handle->isAborted()) {
+						rlk.unlock();
+						handle->stopStream();
+						out_errno = EINTR;
+						return -1;
+					}
+					if (handle->ring_count == 0) {
+						break;
+					}
+					off_t rem = handle->logical_offset - handle->stream_read_offset;
+					size_t d = handle->ringDiscardLocked(static_cast<size_t>(std::min<off_t>(rem, static_cast<off_t>(handle->ring_count))));
+					handle->stream_read_offset += static_cast<off_t>(d);
+					rlk.unlock();
+					handle->ring_cv.notify_one();
 				}
-			}
-
-			if (handle->buf.size() > handle->buf_head) {
-				return 1;
-			}
-			if (still_running == 0 || handle->stream_eof) {
-				handle->stream_eof = true;
-				return 0;
-			}
-			if (is_aborted()) {
-				handle->stopStream();
-				return -2;
-			}
-
-			CURLMcode poll_rc = curl_multi_poll(handle->multi, nullptr, 0, 50, nullptr);
-			if (is_aborted()) {
-				handle->stopStream();
-				return -2;
-			}
-			if (poll_rc != CURLM_OK) {
-				handle->stream_eof = true;
-				return -1;
+				handled = (handle->stream_read_offset == handle->logical_offset);
 			}
 		}
-		return 1;
-	};
 
-	// Align stream position to logical_offset
-	if (handle->stream_active) {
-		size_t avail = handle->buf.size() - handle->buf_head;
-		if (handle->logical_offset >= handle->stream_offset &&
-		    handle->logical_offset < handle->stream_offset + static_cast<off_t>(avail)) {
-			// Seek target is already inside our in-memory buffer!
-			size_t delta = static_cast<size_t>(handle->logical_offset - handle->stream_offset);
-			handle->buf_head += delta;
-			handle->stream_offset = handle->logical_offset;
-		} else if (!handle->stream_eof &&
-		           handle->logical_offset >= handle->stream_offset + static_cast<off_t>(avail) &&
-		           (handle->logical_offset - (handle->stream_offset + static_cast<off_t>(avail))) <= static_cast<off_t>(WEBDAV_MAX_SKIP_BYTES)) {
-			// Small forward skip: drain existing stream instead of reconnecting
-			handle->stream_offset += static_cast<off_t>(avail);
-			handle->buf.clear();
-			handle->buf_head = 0;
-
-			while (handle->stream_offset < handle->logical_offset) {
-				if (is_aborted()) {
-					handle->stopStream();
-					out_errno = EINTR;
-					return -1;
-				}
-				int cres = CURLE_OK;
-				int prc = pump_stream(cres);
-				if (prc == -2) {
-					out_errno = EINTR;
-					return -1;
-				}
-				if (prc <= 0) {
-					handle->stopStream();
-					break;
-				}
-				size_t cur_avail = handle->buf.size() - handle->buf_head;
-				off_t remaining_skip = handle->logical_offset - handle->stream_offset;
-				if (static_cast<off_t>(cur_avail) <= remaining_skip) {
-					handle->stream_offset += static_cast<off_t>(cur_avail);
-					handle->buf.clear();
-					handle->buf_head = 0;
-				} else {
-					handle->buf_head += static_cast<size_t>(remaining_skip);
-					handle->stream_offset = handle->logical_offset;
-				}
-			}
-		} else if (handle->logical_offset != handle->stream_offset) {
+		if (!handled) {
 			handle->stopStream();
 		}
 	}
 
-	// Pump data (with 1 automatic reconnect if connection dropped prematurely)
-	for (int attempt = 0; attempt < 2; ++attempt) {
-		if (is_aborted()) {
+	if (!handle->stream_active) {
+		handle->startStream(handle->logical_offset, auth);
+	}
+
+	// Wait until data is ready in ring buffer, EOF, error, or abort
+	size_t copied = 0;
+	bool is_err = false;
+	int err_code = 0;
+	{
+		std::unique_lock<std::mutex> rlk(handle->ring_mutex);
+		while (handle->ring_count == 0 && !handle->stream_eof && !handle->stream_error) {
+			if (handle->isAborted()) {
+				rlk.unlock();
+				handle->stopStream();
+				out_errno = EINTR;
+				return -1;
+			}
+			handle->ring_cv.wait_for(rlk, std::chrono::milliseconds(50), [&]() {
+				return handle->isAborted() || handle->ring_count > 0 || handle->stream_eof || handle->stream_error;
+			});
+		}
+		if (handle->isAborted()) {
+			rlk.unlock();
 			handle->stopStream();
 			out_errno = EINTR;
 			return -1;
 		}
-		if (!handle->stream_active) {
-			if (!start_stream_at(handle->logical_offset)) {
-				out_errno = EIO;
-				return -1;
-			}
+		if (handle->ring_count > 0) {
+			copied = handle->ringReadLocked(reinterpret_cast<uint8_t *>(ptr), len);
+			handle->stream_read_offset += static_cast<off_t>(copied);
+			handle->logical_offset += static_cast<off_t>(copied);
+		} else if (handle->stream_error) {
+			is_err = true;
+			err_code = handle->stream_errno ? handle->stream_errno : EIO;
 		}
-
-		if (handle->buf.size() == handle->buf_head) {
-			int cres = CURLE_OK;
-			int prc = pump_stream(cres);
-			if (prc == -2) {
-				out_errno = EINTR;
-				return -1;
-			}
-			if (prc == 0) {
-				// Premature EOF (e.g., idle connection closed by server while paused) -> retry once
-				if (!is_aborted() && attempt == 0 && handle->st.st_size > 0 && handle->logical_offset < handle->st.st_size) {
-					handle->stopStream();
-					continue;
-				}
-				return 0;
-			}
-			if (prc < 0) {
-				if (is_aborted()) {
-					handle->stopStream();
-					out_errno = EINTR;
-					return -1;
-				}
-				long resp_code = 0;
-				curl_easy_getinfo(handle->easy, CURLINFO_RESPONSE_CODE, &resp_code);
-				// Do not retry permanent 4xx errors (except 408/429)
-				if (resp_code >= 400 && resp_code < 500 && resp_code != 408 && resp_code != 429) {
-					handle->stopStream();
-					out_errno = (resp_code == 404) ? ENOENT : EACCES;
-					return -1;
-				}
-				if (attempt == 0) {
-					handle->stopStream();
-					continue;
-				}
-				handle->stopStream();
-				out_errno = EIO;
-				return -1;
-			}
-		}
-
-		break;
 	}
 
-	size_t avail = handle->buf.size() - handle->buf_head;
-	if (avail == 0) {
-		return 0;
+	if (copied > 0) {
+		handle->ring_cv.notify_one();
+		return static_cast<ssize_t>(copied);
 	}
 
-	// Non-blocking burst drain: pull any additional bytes already ready in the socket buffer
-	// without polling/sleeping, so mpv receives larger chunks per read() syscall.
-	if (handle->stream_active && !handle->stream_eof && avail < len) {
-		for (int burst = 0; burst < 8 && !is_aborted(); ++burst) {
-			size_t before = handle->buf.size();
-			if ((before - handle->buf_head) >= len) break;
-
-			int still_running = 0;
-			CURLMcode mc = curl_multi_perform(handle->multi, &still_running);
-			int msgs_left = 0;
-			while (CURLMsg *msg = curl_multi_info_read(handle->multi, &msgs_left)) {
-				if (msg->msg == CURLMSG_DONE && msg->easy_handle == handle->easy) {
-					handle->stream_eof = true;
-				}
-			}
-			if (mc != CURLM_OK || still_running == 0 || handle->stream_eof || handle->buf.size() == before) {
-				if (still_running == 0) handle->stream_eof = true;
-				break;
-			}
-		}
-		avail = handle->buf.size() - handle->buf_head;
+	if (is_err) {
+		handle->stopStream();
+		out_errno = err_code;
+		return -1;
 	}
 
-	size_t to_copy = std::min(len, avail);
-	std::memcpy(ptr, handle->buf.data() + handle->buf_head, to_copy);
-	handle->buf_head += to_copy;
-	handle->stream_offset += static_cast<off_t>(to_copy);
-	handle->logical_offset += static_cast<off_t>(to_copy);
-
-	if (handle->buf_head == handle->buf.size()) {
-		handle->buf.clear();
-		handle->buf_head = 0;
-	} else if (handle->buf_head >= WEBDAV_BUF_COMPACT_THRESHOLD) {
-		handle->buf.erase(handle->buf.begin(), handle->buf.begin() + static_cast<std::ptrdiff_t>(handle->buf_head));
-		handle->buf_head = 0;
-	}
-
-	return static_cast<ssize_t>(to_copy);
+	return 0;
 }
 
 // ============================================================================

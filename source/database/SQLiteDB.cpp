@@ -47,6 +47,12 @@ SQLiteDB::SQLiteDB(std::string _filename){
 	if (rc != SQLITE_OK ) {
 		NXLOG::ERRORLOG("Error Creating Table FILERESUME\n");
 	}
+
+	char sqlextsub[] = "CREATE TABLE IF NOT EXISTS EXTSUB(Path TEXT PRIMARY KEY, SubPath TEXT, SubTitle TEXT);";
+	rc = sqlite3_exec(db, sqlextsub, 0, 0, &err_msg);
+	if (rc != SQLITE_OK ) {
+		NXLOG::ERRORLOG("Error Creating Table EXTSUB\n");
+	}
 	
 	NXLOG::DEBUGLOG("DB JOURNAL MODE\n");
 	rc = sqlite3_exec(db, "PRAGMA journal_mode=DELETE;", 0, 0, 0);
@@ -294,6 +300,61 @@ int SQLiteDB::getFileDbStatus(std::string path){
 	}
 	sqlite3_finalize(res);
 	return statusret;
+}
+
+void SQLiteDB::writeExtSub(const std::string &videoKey, const std::string &subPath, const std::string &subTitle){
+	if(!db || videoKey.empty() || subPath.empty()) return;
+	const char *sqlquery = "INSERT OR REPLACE INTO EXTSUB (Path, SubPath, SubTitle) VALUES (?, ?, ?)";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (writeExtSub): %s\n", sqlite3_errmsg(db));
+		return;
+	}
+	sqlite3_bind_text(stmt, 1, videoKey.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(stmt, 2, subPath.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(stmt, 3, subTitle.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Error (writeExtSub step): %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
+}
+
+bool SQLiteDB::getExtSub(const std::string &videoKey, std::string &outSubPath, std::string &outSubTitle){
+	outSubPath.clear();
+	outSubTitle.clear();
+	if(!db || videoKey.empty()) return false;
+	const char *sqlquery = "SELECT SubPath, SubTitle FROM EXTSUB WHERE Path = ? LIMIT 1";
+	sqlite3_stmt *res = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &res, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (getExtSub): %s\n", sqlite3_errmsg(db));
+		return false;
+	}
+	sqlite3_bind_text(res, 1, videoKey.c_str(), -1, SQLITE_TRANSIENT);
+	bool found = false;
+	if (sqlite3_step(res) == SQLITE_ROW) {
+		const unsigned char *p = sqlite3_column_text(res, 0);
+		const unsigned char *t = sqlite3_column_text(res, 1);
+		if (p) outSubPath = reinterpret_cast<const char *>(p);
+		if (t) outSubTitle = reinterpret_cast<const char *>(t);
+		found = !outSubPath.empty();
+	}
+	sqlite3_finalize(res);
+	return found;
+}
+
+void SQLiteDB::deleteExtSub(const std::string &videoKey){
+	if(!db || videoKey.empty()) return;
+	const char *sqlquery = "DELETE FROM EXTSUB WHERE Path = ?";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (deleteExtSub): %s\n", sqlite3_errmsg(db));
+		return;
+	}
+	sqlite3_bind_text(stmt, 1, videoKey.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Error (deleteExtSub step): %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
 }
 
 std::string SQLiteDB::getDbVersion(){

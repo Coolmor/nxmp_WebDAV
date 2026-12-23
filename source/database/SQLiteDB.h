@@ -22,6 +22,10 @@ public:
 	
 	int64_t getResume(std::string path);
 	int getFileDbStatus(std::string path);
+
+	void writeExtSub(const std::string &videoKey, const std::string &subPath, const std::string &subTitle);
+	bool getExtSub(const std::string &videoKey, std::string &outSubPath, std::string &outSubTitle);
+	void deleteExtSub(const std::string &videoKey);
 	
 	std::string getDbVersion();
 	std::string getSQLiteVersion();

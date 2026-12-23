@@ -6,6 +6,10 @@
 #include "subfonts.h"
 #include "webdavfs.h"
 
+#ifdef __SWITCH__
+extern bool g_application_mode;
+#endif
+
 
 bool codecSort(const decoderlist_struct &a, const decoderlist_struct &b) {
 
@@ -75,15 +79,29 @@ libMpv::libMpv(const std::string &configDir) {
 	mpv_set_option_string(handle, "cache", "yes");
 	mpv_set_option_string(handle, "cache-on-disk", "no");
 	mpv_set_option_string(handle, "demuxer-seekable-cache", "yes");
-	mpv_set_option_string(handle, "demuxer-max-bytes", "128MiB");
-	mpv_set_option_string(handle, "demuxer-max-back-bytes", "32MiB");
-	mpv_set_option_string(handle, "stream-buffer-size", "512KiB");
-	mpv_set_option_string(handle, "cache-pause", "yes");
-	mpv_set_option_string(handle, "cache-pause-initial", "yes");
-	mpv_set_option_string(handle, "cache-pause-wait", "1.5");
 	{
+		bool full_mem = true;
+#ifdef __SWITCH__
+		full_mem = g_application_mode;
+#endif
 		int readahead = configini->getDemuxCache(false);
-		if (readahead < 30) readahead = 30;
+		if (full_mem) {
+			mpv_set_option_string(handle, "demuxer-max-bytes", "200MiB");
+			mpv_set_option_string(handle, "demuxer-max-back-bytes", "32MiB");
+			mpv_set_option_string(handle, "stream-buffer-size", "1MiB");
+			mpv_set_option_string(handle, "cache-pause", "yes");
+			mpv_set_option_string(handle, "cache-pause-initial", "yes");
+			mpv_set_option_string(handle, "cache-pause-wait", "3");
+			if (readahead < 60) readahead = 60;
+		} else {
+			mpv_set_option_string(handle, "demuxer-max-bytes", "64MiB");
+			mpv_set_option_string(handle, "demuxer-max-back-bytes", "16MiB");
+			mpv_set_option_string(handle, "stream-buffer-size", "512KiB");
+			mpv_set_option_string(handle, "cache-pause", "yes");
+			mpv_set_option_string(handle, "cache-pause-initial", "yes");
+			mpv_set_option_string(handle, "cache-pause-wait", "2");
+			if (readahead < 30) readahead = 30;
+		}
 		mpv_set_option_string(handle, "demuxer-readahead-secs", std::to_string(readahead).c_str());
 	}
 	

@@ -491,7 +491,11 @@ namespace playerWindows{
 						std::string itemid = "##" + std::to_string(n);
 						float currstartpos = ImGui::GetCursorPosX();
 						if (ImGui::Selectable(itemid.c_str(), libmpv->getFileInfo()->subtitles[n].selected, 0, ImVec2(0, 50))){
-							libmpv->setSid(libmpv->getFileInfo()->subtitles[n].id, item.playershowcontrols);
+							int selId = libmpv->getFileInfo()->subtitles[n].id;
+							libmpv->setSid(selId, item.playershowcontrols);
+							if (selId == -1 && sqlitedb != nullptr) {
+								sqlitedb->deleteExtSub(libmpv->getFileInfo()->getResumePath());
+							}
 						}
 						ImGui::SameLine();
 						ImGui::SetCursorPosX(currstartpos);
@@ -583,6 +587,9 @@ namespace playerWindows{
 							} else {
 								std::string fullPath = (extSubIsHttp && !extSubOnSd) ? (extSubUrlPrefix + entry.path) : entry.path;
 								if (libmpv != nullptr && libmpv->addExternalSub(fullPath, entry.name, true)) {
+									if (sqlitedb != nullptr && libmpv->getFileInfo() != nullptr) {
+										sqlitedb->writeExtSub(libmpv->getFileInfo()->getResumePath(), fullPath, entry.name);
+									}
 									CloseExtSubBrowser();
 								} else {
 									extSubError = "Failed to load subtitle: " + entry.name;

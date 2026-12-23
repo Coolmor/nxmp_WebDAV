@@ -212,6 +212,12 @@ namespace GUI {
 			if (mp_event->event_id == MPV_EVENT_FILE_LOADED) {
 				
 				libmpv->getfileInfo();
+				if (sqlitedb != nullptr && libmpv != nullptr && libmpv->getFileInfo() != nullptr) {
+					std::string savedSubPath, savedSubTitle;
+					if (sqlitedb->getExtSub(libmpv->getFileInfo()->getResumePath(), savedSubPath, savedSubTitle) && !savedSubPath.empty()) {
+						libmpv->addExternalSub(savedSubPath, savedSubTitle, true);
+					}
+				}
 				item.state = MENU_STATE_PLAYER;
 				appletSetMediaPlaybackState(true);
 				
