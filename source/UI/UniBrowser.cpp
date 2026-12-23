@@ -194,6 +194,9 @@ namespace Windows {
 											if(!bdmvTarget.empty()){
 												filebrowser->clearChecked();
 												libmpv->loadFile(bdmvTarget, bdmvResumeKey);
+												if(libmpv->getFileInfo() != nullptr){
+													libmpv->getFileInfo()->autoExtSubs = BDMV::findSiblingSubtitles(bdmvClicked, filebrowser);
+												}
 												if(configini->getDbActive(true) && sqlitedb != nullptr){
 													libmpv->getFileInfo()->resume = sqlitedb->getResume(bdmvResumeKey);
 													if(libmpv->getFileInfo()->resume>0){

@@ -514,6 +514,8 @@ void libMpv::getfileInfo() {
 						stream.selected = (bool)node.u.list->values[i].u.list->values[n].u.flag;
 					} else if (key == "external" && node.u.list->values[i].u.list->values[n].format == MPV_FORMAT_FLAG) {
 						stream.external = (node.u.list->values[i].u.list->values[n].u.flag != 0);
+					} else if (key == "external-filename" && node.u.list->values[i].u.list->values[n].format == MPV_FORMAT_STRING && node.u.list->values[i].u.list->values[n].u.string) {
+						stream.externalPath = node.u.list->values[i].u.list->values[n].u.string;
 					}
                 }
                 streams.push_back(stream);
@@ -636,19 +638,19 @@ void libMpv::setSid(int id, bool osd) {
 	if(id == -1){
 		if(osd){
 			const char *cmd[] = {"set", "sid", "no", NULL};
-			mpv_command_async(handle, 0, cmd);
+			mpv_command_async(handle, MPV_REPLY_SUB_ADD, cmd);
 		}else{
 			const char *cmd[] = {"no-osd", "set", "sid", "no", NULL};
-			mpv_command_async(handle, 0, cmd);
+			mpv_command_async(handle, MPV_REPLY_SUB_ADD, cmd);
 		}
 	}else{
 		std::string idStr = std::to_string(id);
 		if(osd){
 			const char *cmd[] = {"set", "sid", idStr.c_str(), NULL};
-			mpv_command_async(handle, 0, cmd);
+			mpv_command_async(handle, MPV_REPLY_SUB_ADD, cmd);
 		}else{
 			const char *cmd[] = {"no-osd", "set", "sid", idStr.c_str(), NULL};
-			mpv_command_async(handle, 0, cmd);
+			mpv_command_async(handle, MPV_REPLY_SUB_ADD, cmd);
 		}
 	}
 }
@@ -698,7 +700,8 @@ void libMpv::refreshSubtitles() {
 
 				if (stream.type == "sub") {
 					stream.external = isExternal;
-					if (stream.title.empty() && !externalFilename.empty()) {
+					stream.externalPath = externalFilename;
+					if ((stream.title.empty() || stream.title == "Unknown") && !externalFilename.empty()) {
 						size_t slash = externalFilename.find_last_of("/\\");
 						stream.title = (slash != std::string::npos) ? externalFilename.substr(slash + 1) : externalFilename;
 					}
@@ -736,6 +739,18 @@ bool libMpv::addExternalSub(const std::string &_path, const std::string &_title,
 		std::string msg = "Sub: " + _title;
 		const char *osdcmd[] = {"show-text", msg.c_str(), "2500", NULL};
 		mpv_command_async(handle, 0, osdcmd);
+	}
+	return true;
+}
+
+bool libMpv::addExternalSubAuto(const std::string &_path, const std::string &_title) {
+	if (!handle || _path.empty()) return false;
+
+	const char *cmd[] = {"sub-add", _path.c_str(), "auto", _title.c_str(), NULL};
+	int err = mpv_command_async(handle, MPV_REPLY_SUB_ADD, cmd);
+	if (err < 0) {
+		NXLOG::ERRORLOG("MPV sub-add auto async failed (%s): %s\n", _path.c_str(), mpv_error_string(err));
+		return false;
 	}
 	return true;
 }

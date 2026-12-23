@@ -493,9 +493,18 @@ namespace playerWindows{
 						if (ImGui::Selectable(itemid.c_str(), libmpv->getFileInfo()->subtitles[n].selected, 0, ImVec2(0, 50))){
 							int selId = libmpv->getFileInfo()->subtitles[n].id;
 							bool isExt = libmpv->getFileInfo()->subtitles[n].external;
+							std::string extPath = libmpv->getFileInfo()->subtitles[n].externalPath;
+							std::string subTitle = libmpv->getFileInfo()->subtitles[n].title;
 							libmpv->setSid(selId, item.playershowcontrols);
-							if ((selId == -1 || !isExt) && sqlitedb != nullptr) {
-								sqlitedb->deleteExtSub(libmpv->getFileInfo()->getResumePath());
+							if (sqlitedb != nullptr) {
+								const std::string &resumeKey = libmpv->getFileInfo()->getResumePath();
+								if (selId == -1) {
+									sqlitedb->writeSubPref(resumeKey, 0, -1, "", "");
+								} else if (isExt && !extPath.empty()) {
+									sqlitedb->writeSubPref(resumeKey, 2, selId, extPath, subTitle);
+								} else {
+									sqlitedb->writeSubPref(resumeKey, 1, selId, "", "");
+								}
 							}
 						}
 						ImGui::SameLine();
@@ -589,7 +598,7 @@ namespace playerWindows{
 								std::string fullPath = (extSubIsHttp && !extSubOnSd) ? (extSubUrlPrefix + entry.path) : entry.path;
 								if (libmpv != nullptr && libmpv->addExternalSub(fullPath, entry.name, true)) {
 									if (sqlitedb != nullptr && libmpv->getFileInfo() != nullptr) {
-										sqlitedb->writeExtSub(libmpv->getFileInfo()->getResumePath(), fullPath, entry.name);
+										sqlitedb->writeSubPref(libmpv->getFileInfo()->getResumePath(), 2, -1, fullPath, entry.name);
 									}
 									CloseExtSubBrowser();
 								} else {

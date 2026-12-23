@@ -2,6 +2,7 @@
 #define NXMP_FILEINFO_H
 
 #include <string>
+#include <utility>
 #include <vector>
 
 class fileInfo {
@@ -23,6 +24,7 @@ public:
 		bool albumart = false;
 		bool selected = false;
 		bool external = false;
+		std::string externalPath;
     };
 	
 	class Chapter{
@@ -54,6 +56,7 @@ public:
     std::string path;
     std::string resumePath;
     const std::string &getResumePath() const { return resumePath.empty() ? path : resumePath; }
+    std::vector<std::pair<std::string, std::string>> autoExtSubs;
     bool resumeSaved = false;
     long duration = 0;
 	long resume = 0;

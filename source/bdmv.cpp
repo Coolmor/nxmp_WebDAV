@@ -100,6 +100,16 @@ static bool isMplsExt(const std::string &name) {
 	return endsWithCI(name, ".mpls");
 }
 
+static const std::vector<std::string> &subtitleExts() {
+	static const std::vector<std::string> exts = {
+		".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".lrc",
+		".smi", ".sami", ".mks", ".pgs", ".ttml", ".dfxp", ".scc", ".sbv",
+		".usf", ".utf", ".utf8", ".utf-8", ".rt", ".jss", ".aqt", ".pjs",
+		".mpl", ".mpsub", ".vplayer", ".txt"
+	};
+	return exts;
+}
+
 static std::vector<SimpleEntry> listDirEntries(
 	const std::string &dirPath,
 	bool isHttp,
@@ -112,9 +122,14 @@ static std::vector<SimpleEntry> listDirEntries(
 #ifdef __SWITCH__
 	if (isHttp && fb != nullptr && fb->myhttp != nullptr) {
 		std::string relDir = dirPath;
-		if (!httpUrlPrefix.empty() && startsWithCI(relDir, httpUrlPrefix)) {
-			relDir = relDir.substr(httpUrlPrefix.size());
+		if (!httpUrlPrefix.empty()) {
+			if (trimTrailingSlash(relDir) == trimTrailingSlash(httpUrlPrefix)) {
+				relDir = "/";
+			} else if (startsWithCI(relDir, httpUrlPrefix)) {
+				relDir = relDir.substr(httpUrlPrefix.size());
+			}
 		}
+		if (relDir.empty()) relDir = "/";
 		HTTPDir tmpHttp(fb->path);
 		tmpHttp.DirList(relDir, exts);
 		std::vector<FS::FileEntry> httpEntries = tmpHttp.getCurrList();
@@ -392,6 +407,59 @@ std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb
 
 	BDMV_LOG("BDMV: fallback stream %s\n", largestPath.c_str());
 	return largestPath;
+}
+
+std::vector<std::pair<std::string, std::string>> findSiblingSubtitles(const std::string &bdmvFilePath, CFileBrowser *fb) {
+	std::vector<std::pair<std::string, std::string>> matched;
+	if (bdmvFilePath.empty()) return matched;
+
+	std::string bdmvDir = parentDir(bdmvFilePath);
+	if (bdmvDir.empty()) return matched;
+
+	if (toLowerAscii(baseName(bdmvDir)) == "backup") {
+		std::string up = parentDir(bdmvDir);
+		if (!up.empty()) bdmvDir = up;
+	}
+
+	std::string movieDir = parentDir(bdmvDir);
+	if (movieDir.empty() || movieDir == bdmvDir) return matched;
+
+	std::string movieName = baseName(movieDir);
+	if (movieName.empty()) return matched;
+
+	std::string searchDir = parentDir(movieDir);
+	if (searchDir.empty() || searchDir == movieDir) return matched;
+
+	bool isHttp = startsWithCI(bdmvFilePath, "http://") || startsWithCI(bdmvFilePath, "https://");
+	std::string httpUrlPrefix;
+#ifdef __SWITCH__
+	if (isHttp && fb != nullptr) {
+		httpUrlPrefix = fb->getOpenUrlPart();
+	}
+#endif
+
+	std::vector<SimpleEntry> entries = listDirEntries(searchDir, isHttp, httpUrlPrefix, subtitleExts(), fb);
+	const std::string prefix = movieName + ".";
+
+	std::vector<SimpleEntry> filtered;
+	for (const auto &e : entries) {
+		if (e.isDir) continue;
+		if (!startsWithCI(e.name, prefix)) continue;
+		filtered.push_back(e);
+	}
+
+	std::sort(filtered.begin(), filtered.end(), [](const SimpleEntry &a, const SimpleEntry &b) {
+		return toLowerAscii(a.name) < toLowerAscii(b.name);
+	});
+
+	matched.reserve(filtered.size());
+	for (const auto &e : filtered) {
+		matched.emplace_back(e.path, e.name);
+	}
+
+	BDMV_LOG("BDMV: found %zu sibling subtitle(s) for '%s' in '%s'\n",
+		matched.size(), movieName.c_str(), searchDir.c_str());
+	return matched;
 }
 
 } // namespace BDMV

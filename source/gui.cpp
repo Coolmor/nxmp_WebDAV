@@ -212,10 +212,28 @@ namespace GUI {
 			if (mp_event->event_id == MPV_EVENT_FILE_LOADED) {
 				
 				libmpv->getfileInfo();
-				if (sqlitedb != nullptr && libmpv != nullptr && libmpv->getFileInfo() != nullptr) {
+				if (libmpv != nullptr && libmpv->getFileInfo() != nullptr) {
+					fileInfo *fi = libmpv->getFileInfo();
+					int subMode = -1;
+					int subId = -1;
 					std::string savedSubPath, savedSubTitle;
-					if (sqlitedb->getExtSub(libmpv->getFileInfo()->getResumePath(), savedSubPath, savedSubTitle) && !savedSubPath.empty()) {
-						libmpv->addExternalSub(savedSubPath, savedSubTitle, true);
+					bool hasPref = (sqlitedb != nullptr) && sqlitedb->getSubPref(fi->getResumePath(), subMode, subId, savedSubPath, savedSubTitle);
+
+					for (const auto &autoSub : fi->autoExtSubs) {
+						if (hasPref && subMode == 2 && autoSub.first == savedSubPath) {
+							continue; // will be added and selected last below
+						}
+						libmpv->addExternalSubAuto(autoSub.first, autoSub.second);
+					}
+
+					if (hasPref) {
+						if (subMode == 0) {
+							libmpv->setSid(-1, false);
+						} else if (subMode == 1 && subId >= 0) {
+							libmpv->setSid(subId, false);
+						} else if (subMode == 2 && !savedSubPath.empty()) {
+							libmpv->addExternalSub(savedSubPath, savedSubTitle, true);
+						}
 					}
 				}
 				item.state = MENU_STATE_PLAYER;

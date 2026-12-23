@@ -53,6 +53,12 @@ SQLiteDB::SQLiteDB(std::string _filename){
 	if (rc != SQLITE_OK ) {
 		NXLOG::ERRORLOG("Error Creating Table EXTSUB\n");
 	}
+
+	char sqlsubpref[] = "CREATE TABLE IF NOT EXISTS SUBPREF(Path TEXT PRIMARY KEY, Mode INTEGER, SubId INTEGER, SubPath TEXT, SubTitle TEXT);";
+	rc = sqlite3_exec(db, sqlsubpref, 0, 0, &err_msg);
+	if (rc != SQLITE_OK ) {
+		NXLOG::ERRORLOG("Error Creating Table SUBPREF\n");
+	}
 	
 	NXLOG::DEBUGLOG("DB JOURNAL MODE\n");
 	rc = sqlite3_exec(db, "PRAGMA journal_mode=DELETE;", 0, 0, 0);
@@ -355,6 +361,60 @@ void SQLiteDB::deleteExtSub(const std::string &videoKey){
 		NXLOG::ERRORLOG("DB Error (deleteExtSub step): %s\n", sqlite3_errmsg(db));
 	}
 	sqlite3_finalize(stmt);
+}
+
+void SQLiteDB::writeSubPref(const std::string &videoKey, int mode, int subId, const std::string &subPath, const std::string &subTitle){
+	if(!db || videoKey.empty()) return;
+	const char *sqlquery = "INSERT OR REPLACE INTO SUBPREF (Path, Mode, SubId, SubPath, SubTitle) VALUES (?, ?, ?, ?, ?)";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (writeSubPref): %s\n", sqlite3_errmsg(db));
+		return;
+	}
+	sqlite3_bind_text(stmt, 1, videoKey.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(stmt, 2, mode);
+	sqlite3_bind_int(stmt, 3, subId);
+	sqlite3_bind_text(stmt, 4, subPath.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(stmt, 5, subTitle.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Error (writeSubPref step): %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
+}
+
+bool SQLiteDB::getSubPref(const std::string &videoKey, int &outMode, int &outSubId, std::string &outSubPath, std::string &outSubTitle){
+	outMode = -1;
+	outSubId = -1;
+	outSubPath.clear();
+	outSubTitle.clear();
+	if(!db || videoKey.empty()) return false;
+	const char *sqlquery = "SELECT Mode, SubId, SubPath, SubTitle FROM SUBPREF WHERE Path = ? LIMIT 1";
+	sqlite3_stmt *res = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &res, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (getSubPref): %s\n", sqlite3_errmsg(db));
+		return false;
+	}
+	sqlite3_bind_text(res, 1, videoKey.c_str(), -1, SQLITE_TRANSIENT);
+	bool found = false;
+	if (sqlite3_step(res) == SQLITE_ROW) {
+		outMode = sqlite3_column_int(res, 0);
+		outSubId = sqlite3_column_int(res, 1);
+		const unsigned char *p = sqlite3_column_text(res, 2);
+		const unsigned char *t = sqlite3_column_text(res, 3);
+		if (p) outSubPath = reinterpret_cast<const char *>(p);
+		if (t) outSubTitle = reinterpret_cast<const char *>(t);
+		found = true;
+	}
+	sqlite3_finalize(res);
+	if (found) return true;
+
+	// Backwards compatibility with EXTSUB table from earlier releases
+	if (getExtSub(videoKey, outSubPath, outSubTitle)) {
+		outMode = 2;
+		outSubId = -1;
+		return true;
+	}
+	return false;
 }
 
 std::string SQLiteDB::getDbVersion(){

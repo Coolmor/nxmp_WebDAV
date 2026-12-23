@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 class CFileBrowser;
@@ -26,6 +27,11 @@ namespace BDMV {
 	// Resolve an index.bdmv / MovieObject.bdmv path to a playable mpv target
 	// (single .m2ts path or edl:// URI). Returns "" if no playable stream is found.
 	std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb = nullptr);
+
+	// For A/abc/BDMV/index.bdmv (or MovieObject.bdmv / BDMV/BACKUP/*), scan ONLY
+	// directory A (non-recursive) for subtitle files named abc.<ext> or abc.<anything>.<ext>
+	// (case-insensitive prefix "abc."). Returns sorted {fullPath, fileName} pairs.
+	std::vector<std::pair<std::string, std::string>> findSiblingSubtitles(const std::string &bdmvFilePath, CFileBrowser *fb = nullptr);
 }
 
 #endif

@@ -26,6 +26,10 @@ public:
 	void writeExtSub(const std::string &videoKey, const std::string &subPath, const std::string &subTitle);
 	bool getExtSub(const std::string &videoKey, std::string &outSubPath, std::string &outSubTitle);
 	void deleteExtSub(const std::string &videoKey);
+
+	// mode: 0 = None, 1 = Embedded (subId), 2 = External (subPath, subTitle)
+	void writeSubPref(const std::string &videoKey, int mode, int subId, const std::string &subPath, const std::string &subTitle);
+	bool getSubPref(const std::string &videoKey, int &outMode, int &outSubId, std::string &outSubPath, std::string &outSubTitle);
 	
 	std::string getDbVersion();
 	std::string getSQLiteVersion();
