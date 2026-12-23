@@ -3,6 +3,7 @@
 #include <tinyxml2.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,8 @@
 #include <sstream>
 
 namespace {
+
+static std::atomic<uint64_t> g_webdav_abort_gen{0};
 
 static std::string toLowerStr(const std::string &s) {
 	std::string out = s;
@@ -171,10 +174,12 @@ struct WebDAVFileHandle {
 	long last_http_code = 0;
 
 	std::mutex file_mutex;
+	uint64_t open_gen = 0;
 
 	WebDAVFileHandle() = default;
 
 	~WebDAVFileHandle() {
+		std::scoped_lock lk(file_mutex);
 		stopStream();
 		if (easy) {
 			curl_easy_cleanup(easy);
@@ -1083,6 +1088,7 @@ WebDAVFileHandle *CWEBDAVFS::openFileHandle(const std::string &internal_path, in
 	fh->st = st;
 	fh->logical_offset = 0;
 	fh->stream_offset = 0;
+	fh->open_gen = g_webdav_abort_gen.load(std::memory_order_acquire);
 	fh->multi = curl_multi_init();
 	fh->easy = curl_easy_init();
 
@@ -1093,6 +1099,10 @@ WebDAVFileHandle *CWEBDAVFS::openFileHandle(const std::string &internal_path, in
 	}
 
 	return fh;
+}
+
+void CWEBDAVFS::abortActiveReads() {
+	g_webdav_abort_gen.fetch_add(1, std::memory_order_release);
 }
 
 void CWEBDAVFS::closeFileHandle(WebDAVFileHandle *handle) {
@@ -1152,6 +1162,16 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 
 	std::scoped_lock lk(handle->file_mutex);
 
+	auto is_aborted = [&]() -> bool {
+		return g_webdav_abort_gen.load(std::memory_order_acquire) != handle->open_gen;
+	};
+
+	if (is_aborted()) {
+		handle->stopStream();
+		out_errno = EINTR;
+		return -1;
+	}
+
 	if (handle->st.st_size > 0 && handle->logical_offset >= handle->st.st_size) {
 		return 0;
 	}
@@ -1190,10 +1210,14 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 	};
 
 	// Pump curl_multi until at least 1 byte is buffered, or transfer finishes/errors.
-	// Returns: 1 = bytes available, 0 = clean EOF, -1 = error
+	// Returns: 1 = bytes available, 0 = clean EOF, -1 = error, -2 = aborted
 	auto pump_stream = [&](int &curl_res_out) -> int {
 		curl_res_out = CURLE_OK;
 		while (handle->buf.size() == handle->buf_head) {
+			if (is_aborted()) {
+				handle->stopStream();
+				return -2;
+			}
 			if (!handle->stream_active || handle->stream_eof) {
 				return 0;
 			}
@@ -1231,8 +1255,16 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 				handle->stream_eof = true;
 				return 0;
 			}
+			if (is_aborted()) {
+				handle->stopStream();
+				return -2;
+			}
 
-			CURLMcode poll_rc = curl_multi_poll(handle->multi, nullptr, 0, 100, nullptr);
+			CURLMcode poll_rc = curl_multi_poll(handle->multi, nullptr, 0, 50, nullptr);
+			if (is_aborted()) {
+				handle->stopStream();
+				return -2;
+			}
 			if (poll_rc != CURLM_OK) {
 				handle->stream_eof = true;
 				return -1;
@@ -1259,8 +1291,17 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 			handle->buf_head = 0;
 
 			while (handle->stream_offset < handle->logical_offset) {
+				if (is_aborted()) {
+					handle->stopStream();
+					out_errno = EINTR;
+					return -1;
+				}
 				int cres = CURLE_OK;
 				int prc = pump_stream(cres);
+				if (prc == -2) {
+					out_errno = EINTR;
+					return -1;
+				}
 				if (prc <= 0) {
 					handle->stopStream();
 					break;
@@ -1283,6 +1324,11 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 
 	// Pump data (with 1 automatic reconnect if connection dropped prematurely)
 	for (int attempt = 0; attempt < 2; ++attempt) {
+		if (is_aborted()) {
+			handle->stopStream();
+			out_errno = EINTR;
+			return -1;
+		}
 		if (!handle->stream_active) {
 			if (!start_stream_at(handle->logical_offset)) {
 				out_errno = EIO;
@@ -1293,15 +1339,24 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 		if (handle->buf.size() == handle->buf_head) {
 			int cres = CURLE_OK;
 			int prc = pump_stream(cres);
+			if (prc == -2) {
+				out_errno = EINTR;
+				return -1;
+			}
 			if (prc == 0) {
 				// Premature EOF (e.g., idle connection closed by server while paused) -> retry once
-				if (attempt == 0 && handle->st.st_size > 0 && handle->logical_offset < handle->st.st_size) {
+				if (!is_aborted() && attempt == 0 && handle->st.st_size > 0 && handle->logical_offset < handle->st.st_size) {
 					handle->stopStream();
 					continue;
 				}
 				return 0;
 			}
 			if (prc < 0) {
+				if (is_aborted()) {
+					handle->stopStream();
+					out_errno = EINTR;
+					return -1;
+				}
 				long resp_code = 0;
 				curl_easy_getinfo(handle->easy, CURLINFO_RESPONSE_CODE, &resp_code);
 				// Do not retry permanent 4xx errors (except 408/429)

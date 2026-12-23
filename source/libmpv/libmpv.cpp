@@ -4,6 +4,7 @@
 #include "utils.h"
 #include "SwitchSys.h"
 #include "subfonts.h"
+#include "webdavfs.h"
 
 
 bool codecSort(const decoderlist_struct &a, const decoderlist_struct &b) {
@@ -133,6 +134,7 @@ libMpv::libMpv(const std::string &configDir) {
         return;
     }
 
+	mpv_observe_property(handle, 0, "pause", MPV_FORMAT_FLAG);
 
 	mpv_version = mpv_get_property_string(handle, "mpv-version");
 	ffmpeg_version = mpv_get_property_string(handle, "ffmpeg-version");
@@ -186,6 +188,8 @@ void libMpv::loadFile(std::string _path){
 	
 	
 	fileinfo->path = _path;
+	stopped_state.store(false);
+	paused_state.store(false);
 	const char *cmd[] = {"loadfile",  _path.c_str(), NULL};
 	mpv_command_async(handle, 0, cmd);
 //	mpv_wait_async_requests(handle);
@@ -219,6 +223,8 @@ void libMpv::loadDVD(std::string _path){
 	
 	
 	fileinfo->path = _path;
+	stopped_state.store(false);
+	paused_state.store(false);
 	
 	 if (mpv_set_option_string(handle, "dvd-device", _path.c_str()) < 0) {
 		 
@@ -251,6 +257,8 @@ void libMpv::loadFileLive(std::string _path,std::string _changename){
 	fileinfo->path = _path;
 	fileinfo->playbackInfo.title = _changename;
 	fileinfo->playbackInfo.islive = true;
+	stopped_state.store(false);
+	paused_state.store(false);
 	
 	
 	
@@ -296,7 +304,7 @@ int64_t libMpv::getDuration() {
 }
 
 int libMpv::getFileInfoPerc() {
-	if(fileinfo != nullptr){
+	if(fileinfo != nullptr && fileinfo->playbackInfo.duration > 0){
 		return (int)(((double)((double)fileinfo->playbackInfo.position/(double)fileinfo->playbackInfo.duration))*100.0)+0.5f;
 	}
 	return 0;
@@ -322,18 +330,26 @@ double libMpv::getFPS(){
 
 
 void libMpv::Pause() {
-	mpv_command_string(handle, "set pause yes");
+	paused_state.store(true);
+	int flag = 1;
+	mpv_set_property_async(handle, 0, "pause", MPV_FORMAT_FLAG, &flag);
 }
 
 void libMpv::Resume() {
-	mpv_command_string(handle, "set pause no");
+	paused_state.store(false);
+	int flag = 0;
+	mpv_set_property_async(handle, 0, "pause", MPV_FORMAT_FLAG, &flag);
 }
 
 void libMpv::Stop() {
+	stopped_state.store(true);
+	paused_state.store(false);
+	CWEBDAVFS::abortActiveReads();
 	clearShader();
-	mpv_command_string(handle, "stop");
-	clockoc = false;					
-	SwitchSys::defaultClock(SwitchSys::stock_cpu_clock, SwitchSys::stock_gpu_clock, SwitchSys::stock_emc_clock); 
+	const char *cmd[] = {"stop", NULL};
+	mpv_command_async(handle, 0, cmd);
+	clockoc = false;
+	SwitchSys::defaultClock(SwitchSys::stock_cpu_clock, SwitchSys::stock_gpu_clock, SwitchSys::stock_emc_clock);
 }
 	
 void libMpv::seek(double position,bool osd) {
@@ -348,15 +364,19 @@ void libMpv::seek(double position,bool osd) {
 }
 
 bool libMpv::Stopped(){
-	int ret = 1;
-	mpv_get_property(handle, "playback-abort", MPV_FORMAT_FLAG, &ret);
-	return ret == 1;
+	return stopped_state.load();
 }
 
 bool libMpv::Paused(){
-	int ret = -1;
-	mpv_get_property(handle, "pause", MPV_FORMAT_FLAG, &ret);
-	return ret == 1;
+	return paused_state.load();
+}
+
+void libMpv::setPausedState(bool p){
+	paused_state.store(p);
+}
+
+void libMpv::setStoppedState(bool s){
+	stopped_state.store(s);
 }
 
 std::vector<decoderlist_struct> libMpv::getDecoderList(){
@@ -959,13 +979,18 @@ bool libMpv::getAudioNormalize(){
 	
 
 void libMpv::setShader(std::string _filename){
-	std::string command = std::string("no-osd change-list glsl-shaders set ") + _filename;
-	mpv_command_string(handle,command.c_str());
+	shader_active.store(true);
+	const char *cmd[] = {"no-osd", "change-list", "glsl-shaders", "set", _filename.c_str(), NULL};
+	mpv_command_async(handle, 0, cmd);
 	clockoc = true;					
 	SwitchSys::maxClock();
 }
 void libMpv::clearShader(){
-	mpv_command_string(handle,"no-osd change-list glsl-shaders clr \"\"");
+	if (!shader_active.exchange(false)) {
+		return;
+	}
+	const char *cmd[] = {"no-osd", "change-list", "glsl-shaders", "clr", "", NULL};
+	mpv_command_async(handle, 0, cmd);
 }
 
 void libMpv::resetFileInfo(){

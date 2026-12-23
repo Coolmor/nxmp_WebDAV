@@ -2,6 +2,7 @@
 #define NXMP_LIBMPVMPV_H
 
 
+#include <atomic>
 #include <string>
 #include <mpv/client.h>
 #include <deko3d.hpp>
@@ -52,6 +53,8 @@ public:
 	bool Stopped();
 	
 	bool Paused();
+	void setPausedState(bool p);
+	void setStoppedState(bool s);
 	
 	int64_t getPosition();
 	int64_t getDuration();
@@ -150,6 +153,9 @@ private:
 	bool audionorm = false;
 	int volume = 100;
 	int tmpvolume = 100;
+	std::atomic<bool> paused_state{false};
+	std::atomic<bool> stopped_state{true};
+	std::atomic<bool> shader_active{false};
 	
 	int demuxcachesec = 20;
 	

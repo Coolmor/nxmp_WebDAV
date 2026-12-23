@@ -236,6 +236,7 @@ namespace GUI {
 					
 			if (mp_event->event_id == MPV_EVENT_START_FILE) {
 
+				libmpv->setStoppedState(false);
 				appletSetMediaPlaybackState(true);
 				item.laststate = item.state;
 				item.state = MENU_STATE_PLAYERCACHING;
@@ -246,6 +247,8 @@ namespace GUI {
 				
 				appletSetMediaPlaybackState(false);
 				struct mpv_event_end_file *eof = (struct mpv_event_end_file *)mp_event->data;
+				libmpv->setStoppedState(true);
+				libmpv->setPausedState(false);
 				libmpv->setLoop(false);
 
 				//setBGAlpha(1.0f);
@@ -254,7 +257,7 @@ namespace GUI {
 					renderloopdone = true;
 				}
 				
-				if(item.playerstate == PLAYER_STATE_VIDEO  && libmpv->getFileInfo()->playbackInfo.islive == false && sqlitedb != nullptr){
+				if(item.playerstate == PLAYER_STATE_VIDEO && libmpv->getFileInfo() != nullptr && libmpv->getFileInfo()->playbackInfo.islive == false && sqlitedb != nullptr){
 					if(libmpv->getFileInfoPerc() >= configini->getResumeStartPerc(false) && 100-libmpv->getFileInfoPerc() >= configini->getResumeStopPerc(false)){
 						sqlitedb->writeResume(libmpv->getFileInfo()->path,libmpv->getFileInfo()->playbackInfo.position);
 						if(filebrowser!=nullptr)filebrowser->ResetDbStatus();
@@ -288,17 +291,25 @@ namespace GUI {
 						}
 					}
 				}
-				item.state = item.laststate;
-				
-				item.rightmenustate = PLAYER_RIGHT_MENU_PLAYER;
-				item.playercontrolstate = PLAYER_CONTROL_STATE_NONE;
-				item.masterlock = false;
+				if(item.state == MENU_STATE_PLAYER || item.state == MENU_STATE_PLAYERCACHING){
+					item.state = item.laststate;
+					item.rightmenustate = PLAYER_RIGHT_MENU_PLAYER;
+					item.playercontrolstate = PLAYER_CONTROL_STATE_NONE;
+					item.popupstate = POPUP_STATE_NONE;
+					item.masterlock = false;
+				}
 						
 			}
 			
 			if(mp_event->event_id == MPV_EVENT_PROPERTY_CHANGE){
 				mpv_event_property *prop = (mpv_event_property*)mp_event->data;
 				if(prop == NULL)continue;
+				if(std::string(prop->name) == "pause") {
+					if(prop->format == MPV_FORMAT_FLAG && prop->data != nullptr) {
+						libmpv->setPausedState(*(int *)prop->data != 0);
+					}
+					continue;
+				}
 				if(std::string(prop->name) == "metadata" && !libmpv->Stopped()) 
 				{
 					if(prop->data == nullptr)continue;
@@ -722,8 +733,9 @@ namespace GUI {
 						
 					}else if(item.state == MENU_STATE_PLAYER || item.state == MENU_STATE_PLAYERCACHING){
 						if(item.rightmenustate == PLAYER_RIGHT_MENU_PLAYER && item.playercontrolstate == PLAYER_CONTROL_STATE_NONE){
-							if(!libmpv->Stopped()  && !item.masterlock){
+							if(!item.masterlock){
 								item.state = item.laststate;
+								item.popupstate = POPUP_STATE_NONE;
 								libmpv->Stop();
 							}
 						}else if(item.rightmenustate == PLAYER_RIGHT_MENU_TRACKS){

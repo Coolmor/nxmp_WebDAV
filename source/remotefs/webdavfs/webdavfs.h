@@ -77,6 +77,7 @@ public:
 	ssize_t readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t len, int &out_errno);
 	off_t seekFileHandle(WebDAVFileHandle *handle, off_t pos, int whence, int &out_errno);
 	int fstatFileHandle(WebDAVFileHandle *handle, struct stat *st);
+	static void abortActiveReads();
 
 	std::string buildRemoteUrl(const std::string &internal_path, bool trailing_slash = false) const;
 	std::string getOrigin() const;
