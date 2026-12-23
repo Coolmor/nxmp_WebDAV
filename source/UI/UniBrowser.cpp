@@ -190,12 +190,16 @@ namespace Windows {
 										}else if(Utility::isBDMVExtension(filebrowser->getOpenUrlPart()+thislist[n].path)){
 											std::string bdmvClicked = filebrowser->getOpenUrlPart()+thislist[n].path;
 											std::string bdmvResumeKey = BDMV::getResumeKey(bdmvClicked);
-											std::string bdmvTarget = BDMV::resolveMainFeature(bdmvClicked, filebrowser);
+											BDMV::TrackLangInfo bdmvLangs;
+											std::string bdmvTarget = BDMV::resolveMainFeature(bdmvClicked, filebrowser, &bdmvLangs);
 											if(!bdmvTarget.empty()){
 												filebrowser->clearChecked();
 												libmpv->loadFile(bdmvTarget, bdmvResumeKey);
 												if(libmpv->getFileInfo() != nullptr){
 													libmpv->getFileInfo()->autoExtSubs = BDMV::findSiblingSubtitles(bdmvClicked, filebrowser);
+													libmpv->getFileInfo()->bdmvPidLangs = std::move(bdmvLangs.pidLangs);
+													libmpv->getFileInfo()->bdmvAudioLangs = std::move(bdmvLangs.audioLangs);
+													libmpv->getFileInfo()->bdmvSubLangs = std::move(bdmvLangs.subLangs);
 												}
 												if(configini->getDbActive(true) && sqlitedb != nullptr){
 													libmpv->getFileInfo()->resume = sqlitedb->getResume(bdmvResumeKey);

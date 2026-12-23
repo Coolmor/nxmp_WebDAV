@@ -16,6 +16,42 @@ bool codecSort(const decoderlist_struct &a, const decoderlist_struct &b) {
 		return Utility::str_tolower(a.codecname) < Utility::str_tolower(b.codecname);
 }
 
+static std::string isoLangDisplayName(const std::string &code) {
+	std::string c = Utility::str_tolower(code);
+	if (c == "zho" || c == "chi" || c == "zh") return "Chinese";
+	if (c == "cmn") return "Mandarin";
+	if (c == "yue") return "Cantonese";
+	if (c == "eng" || c == "en") return "English";
+	if (c == "jpn" || c == "ja") return "Japanese";
+	if (c == "kor" || c == "ko") return "Korean";
+	if (c == "fra" || c == "fre" || c == "fr") return "French";
+	if (c == "deu" || c == "ger" || c == "de") return "German";
+	if (c == "spa" || c == "es") return "Spanish";
+	if (c == "ita" || c == "it") return "Italian";
+	if (c == "rus" || c == "ru") return "Russian";
+	if (c == "por" || c == "pt") return "Portuguese";
+	if (c == "ara" || c == "ar") return "Arabic";
+	if (c == "tha" || c == "th") return "Thai";
+	if (c == "vie" || c == "vi") return "Vietnamese";
+	if (c == "nld" || c == "dut" || c == "nl") return "Dutch";
+	if (c == "pol" || c == "pl") return "Polish";
+	if (c == "swe" || c == "sv") return "Swedish";
+	if (c == "nor" || c == "no") return "Norwegian";
+	if (c == "dan" || c == "da") return "Danish";
+	if (c == "fin" || c == "fi") return "Finnish";
+	if (c == "tur" || c == "tr") return "Turkish";
+	if (c == "ind" || c == "id") return "Indonesian";
+	if (c == "msa" || c == "may" || c == "ms") return "Malay";
+	if (c == "hin" || c == "hi") return "Hindi";
+	if (c == "heb" || c == "he") return "Hebrew";
+	if (c == "ces" || c == "cze" || c == "cs") return "Czech";
+	if (c == "hun" || c == "hu") return "Hungarian";
+	if (c == "ron" || c == "rum" || c == "ro") return "Romanian";
+	if (c == "ell" || c == "gre" || c == "el") return "Greek";
+	if (c == "ukr" || c == "uk") return "Ukrainian";
+	return "";
+}
+
 
 libMpv::libMpv(const std::string &configDir) {
 
@@ -482,6 +518,10 @@ void libMpv::getfileInfo() {
                         if (node.u.list->values[i].u.list->values[n].format == MPV_FORMAT_INT64) {
                             stream.id = (int) node.u.list->values[i].u.list->values[n].u.int64;
                         }
+                    } else if (key == "demux-id") {
+                        if (node.u.list->values[i].u.list->values[n].format == MPV_FORMAT_INT64) {
+                            stream.demux_id = (int) node.u.list->values[i].u.list->values[n].u.int64;
+                        }
                     } else if (key == "title") {
                         if (node.u.list->values[i].u.list->values[n].format == MPV_FORMAT_STRING) {
                             stream.title = node.u.list->values[i].u.list->values[n].u.string;
@@ -562,6 +602,8 @@ void libMpv::getfileInfo() {
 	fileinfo->subtitles.push_back(dummysubstream);
 	
 	
+	size_t embAudioIdx = 0;
+	size_t embSubIdx = 0;
 	for (auto &stream: streams) {
         if (stream.type == "video") {
             fileinfo->videos.push_back(stream);
@@ -569,11 +611,57 @@ void libMpv::getfileInfo() {
 				fileinfo->playbackInfo.vid_id = stream.id;
 			}
         } else if (stream.type == "audio") {
+			if (!stream.external) {
+				if (stream.language.empty() || stream.language == "N/A") {
+					auto it = fileinfo->bdmvPidLangs.find(stream.demux_id);
+					if (it != fileinfo->bdmvPidLangs.end() && !it->second.empty()) {
+						stream.language = it->second;
+					} else if (embAudioIdx < fileinfo->bdmvAudioLangs.size() && !fileinfo->bdmvAudioLangs[embAudioIdx].empty()) {
+						stream.language = fileinfo->bdmvAudioLangs[embAudioIdx];
+					}
+				}
+				embAudioIdx++;
+				if (stream.title.empty() || stream.title == "Unknown") {
+					if (!stream.language.empty() && stream.language != "N/A") {
+						std::string friendly = isoLangDisplayName(stream.language);
+						stream.title = friendly.empty() ? Utility::toUpper(stream.language) : friendly;
+					} else if (!stream.codec.empty()) {
+						stream.title = stream.codec;
+					}
+				}
+			}
             fileinfo->audios.push_back(stream);
 			if(stream.selected){
 				fileinfo->playbackInfo.aud_id = stream.id;
 			}
         } else if (stream.type == "sub") {
+			if (stream.external) {
+				if ((stream.title.empty() || stream.title == "Unknown") && !stream.externalPath.empty()) {
+					size_t slash = stream.externalPath.find_last_of("/\\");
+					stream.title = (slash != std::string::npos) ? stream.externalPath.substr(slash + 1) : stream.externalPath;
+				}
+				if (stream.language.empty() || stream.language == "N/A") {
+					stream.language = "External";
+				}
+			} else {
+				if (stream.language.empty() || stream.language == "N/A") {
+					auto it = fileinfo->bdmvPidLangs.find(stream.demux_id);
+					if (it != fileinfo->bdmvPidLangs.end() && !it->second.empty()) {
+						stream.language = it->second;
+					} else if (embSubIdx < fileinfo->bdmvSubLangs.size() && !fileinfo->bdmvSubLangs[embSubIdx].empty()) {
+						stream.language = fileinfo->bdmvSubLangs[embSubIdx];
+					}
+				}
+				embSubIdx++;
+				if (stream.title.empty() || stream.title == "Unknown") {
+					if (!stream.language.empty() && stream.language != "N/A") {
+						std::string friendly = isoLangDisplayName(stream.language);
+						stream.title = friendly.empty() ? Utility::toUpper(stream.language) : friendly;
+					} else if (!stream.codec.empty()) {
+						stream.title = stream.codec;
+					}
+				}
+			}
             fileinfo->subtitles.push_back(stream);
 			if(stream.selected){
 				fileinfo->playbackInfo.sub_id = stream.id;
@@ -665,6 +753,7 @@ void libMpv::refreshSubtitles() {
 	fileinfo->subtitles.push_back(dummysubstream);
 
 	bool anySelected = false;
+	size_t embSubIdx = 0;
 	mpv_node node{};
 	if (mpv_get_property(handle, "track-list", MPV_FORMAT_NODE, &node) >= 0) {
 		if (node.format == MPV_FORMAT_NODE_ARRAY && node.u.list != nullptr) {
@@ -683,6 +772,8 @@ void libMpv::refreshSubtitles() {
 						stream.type = val.u.string;
 					} else if (key == "id" && val.format == MPV_FORMAT_INT64) {
 						stream.id = (int)val.u.int64;
+					} else if (key == "demux-id" && val.format == MPV_FORMAT_INT64) {
+						stream.demux_id = (int)val.u.int64;
 					} else if (key == "title" && val.format == MPV_FORMAT_STRING && val.u.string) {
 						stream.title = val.u.string;
 					} else if (key == "lang" && val.format == MPV_FORMAT_STRING && val.u.string) {
@@ -701,12 +792,32 @@ void libMpv::refreshSubtitles() {
 				if (stream.type == "sub") {
 					stream.external = isExternal;
 					stream.externalPath = externalFilename;
-					if ((stream.title.empty() || stream.title == "Unknown") && !externalFilename.empty()) {
-						size_t slash = externalFilename.find_last_of("/\\");
-						stream.title = (slash != std::string::npos) ? externalFilename.substr(slash + 1) : externalFilename;
-					}
-					if (isExternal && stream.language.empty()) {
-						stream.language = "External";
+					if (isExternal) {
+						if ((stream.title.empty() || stream.title == "Unknown") && !externalFilename.empty()) {
+							size_t slash = externalFilename.find_last_of("/\\");
+							stream.title = (slash != std::string::npos) ? externalFilename.substr(slash + 1) : externalFilename;
+						}
+						if (stream.language.empty() || stream.language == "N/A") {
+							stream.language = "External";
+						}
+					} else {
+						if (stream.language.empty() || stream.language == "N/A") {
+							auto it = fileinfo->bdmvPidLangs.find(stream.demux_id);
+							if (it != fileinfo->bdmvPidLangs.end() && !it->second.empty()) {
+								stream.language = it->second;
+							} else if (embSubIdx < fileinfo->bdmvSubLangs.size() && !fileinfo->bdmvSubLangs[embSubIdx].empty()) {
+								stream.language = fileinfo->bdmvSubLangs[embSubIdx];
+							}
+						}
+						embSubIdx++;
+						if (stream.title.empty() || stream.title == "Unknown") {
+							if (!stream.language.empty() && stream.language != "N/A") {
+								std::string friendly = isoLangDisplayName(stream.language);
+								stream.title = friendly.empty() ? Utility::toUpper(stream.language) : friendly;
+							} else if (!stream.codec.empty()) {
+								stream.title = stream.codec;
+							}
+						}
 					}
 					if (stream.selected) {
 						anySelected = true;

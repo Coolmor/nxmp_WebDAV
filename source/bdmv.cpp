@@ -232,9 +232,137 @@ static bool readFilePrefix(const std::string &path, size_t maxBytes, std::vector
 
 } // namespace
 
+static bool parseStnStream(
+	const uint8_t *item,
+	size_t &off,
+	size_t stnEnd,
+	int &outPid,
+	std::string &outLang
+) {
+	outPid = -1;
+	outLang.clear();
+
+	if (off >= stnEnd) return false;
+	uint8_t entryLen = item[off++];
+	if (off + entryLen > stnEnd) return false;
+	if (entryLen >= 1) {
+		uint8_t streamType = item[off];
+		if (streamType == 1 && entryLen >= 3) {
+			outPid = (int)rd16(item + off + 1);
+		} else if (streamType == 2 && entryLen >= 5) {
+			outPid = (int)rd16(item + off + 3);
+		} else if ((streamType == 3 || streamType == 4) && entryLen >= 4) {
+			outPid = (int)rd16(item + off + 2);
+		}
+	}
+	off += entryLen;
+
+	if (off >= stnEnd) return false;
+	uint8_t attrLen = item[off++];
+	if (off + attrLen > stnEnd) return false;
+	if (attrLen >= 1) {
+		uint8_t codingType = item[off];
+		size_t langOff = 0;
+		bool hasLang = false;
+		if (codingType == 0x03 || codingType == 0x04 ||
+			(codingType >= 0x80 && codingType <= 0x86) ||
+			codingType == 0xa1 || codingType == 0xa2) {
+			if (attrLen >= 5) {
+				langOff = 2;
+				hasLang = true;
+			}
+		} else if (codingType == 0x90 || codingType == 0x91) {
+			if (attrLen >= 4) {
+				langOff = 1;
+				hasLang = true;
+			}
+		} else if (codingType == 0x92) {
+			if (attrLen >= 5) {
+				langOff = 2;
+				hasLang = true;
+			}
+		}
+		if (hasLang) {
+			char c0 = (char)item[off + langOff];
+			char c1 = (char)item[off + langOff + 1];
+			char c2 = (char)item[off + langOff + 2];
+			if (std::isalpha((unsigned char)c0) &&
+				std::isalpha((unsigned char)c1) &&
+				std::isalpha((unsigned char)c2)) {
+				std::string lang;
+				lang.push_back((char)std::tolower((unsigned char)c0));
+				lang.push_back((char)std::tolower((unsigned char)c1));
+				lang.push_back((char)std::tolower((unsigned char)c2));
+				if (lang != "und") {
+					outLang = std::move(lang);
+				}
+			}
+		}
+	}
+	off += attrLen;
+	return true;
+}
+
+static void parsePlayItemStn(const uint8_t *item, size_t itemLen, TrackLangInfo &langs) {
+	if (itemLen < 34) return;
+	bool isMultiAngle = ((item[10] >> 4) & 1) != 0;
+	size_t off = 32;
+	if (isMultiAngle) {
+		if (off + 2 > itemLen) return;
+		uint8_t numAngles = item[off];
+		off += 2;
+		if (numAngles > 1) {
+			size_t skipBytes = (size_t)(numAngles - 1) * 10;
+			if (off + skipBytes > itemLen) return;
+			off += skipBytes;
+		}
+	}
+	if (off + 2 > itemLen) return;
+	uint16_t stnLen = rd16(item + off);
+	off += 2;
+	size_t stnEnd = std::min<size_t>(itemLen, off + (size_t)stnLen);
+	if (off + 14 > stnEnd) return;
+
+	// 2 reserved bytes, num_video, num_audio, num_pg, num_ig, then 8 bytes (sec_audio, sec_video, pip_pg, dv, 4 reserved)
+	uint8_t numVideo = item[off + 2];
+	uint8_t numAudio = item[off + 3];
+	uint8_t numPg = item[off + 4];
+	uint8_t numIg = item[off + 5];
+	off += 14;
+
+	int pid = -1;
+	std::string lang;
+	for (uint8_t i = 0; i < numVideo; i++) {
+		if (!parseStnStream(item, off, stnEnd, pid, lang)) return;
+	}
+	for (uint8_t i = 0; i < numAudio; i++) {
+		if (!parseStnStream(item, off, stnEnd, pid, lang)) return;
+		langs.audioLangs.push_back(lang);
+		if (pid >= 0 && !lang.empty()) {
+			langs.pidLangs[pid] = lang;
+		}
+	}
+	for (uint8_t i = 0; i < numPg; i++) {
+		if (!parseStnStream(item, off, stnEnd, pid, lang)) return;
+		langs.subLangs.push_back(lang);
+		if (pid >= 0 && !lang.empty()) {
+			langs.pidLangs[pid] = lang;
+		}
+	}
+	for (uint8_t i = 0; i < numIg; i++) {
+		if (!parseStnStream(item, off, stnEnd, pid, lang)) return;
+		if (pid >= 0 && !lang.empty()) {
+			langs.pidLangs[pid] = lang;
+		}
+	}
+}
+
 bool parseMpls(const uint8_t *data, size_t size, MplsPlaylist &out) {
 	out.durationTicks = 0;
 	out.clipFiles.clear();
+	out.langs.pidLangs.clear();
+	out.langs.audioLangs.clear();
+	out.langs.subLangs.clear();
 
 	if (!data || size < 20) return false;
 	if (std::memcmp(data, "MPLS", 4) != 0) return false;
@@ -263,6 +391,9 @@ bool parseMpls(const uint8_t *data, size_t size, MplsPlaylist &out) {
 				out.durationTicks += (uint64_t)(outTime - inTime);
 			}
 			out.clipFiles.push_back(clip + ".m2ts");
+		}
+		if (out.langs.pidLangs.empty() && out.langs.subLangs.empty() && out.langs.audioLangs.empty() && itemLen >= 34) {
+			parsePlayItemStn(item, itemLen, out.langs);
 		}
 		pos += itemLen;
 	}
@@ -296,7 +427,12 @@ std::string getResumeKey(const std::string &bdmvFilePath) {
 	return joinPath(bdmvDir, "index.bdmv");
 }
 
-std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb) {
+std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb, TrackLangInfo *outLangs) {
+	if (outLangs != nullptr) {
+		outLangs->pidLangs.clear();
+		outLangs->audioLangs.clear();
+		outLangs->subLangs.clear();
+	}
 	if (bdmvFilePath.empty()) return "";
 
 	std::string bdmvDir = parentDir(bdmvFilePath);
@@ -323,6 +459,7 @@ std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb
 
 	std::unordered_map<std::string, std::string> streamByLowerName;
 	std::string largestPath;
+	std::string largestLowerName;
 	uint64_t largestSize = 0;
 	uint64_t totalSize = 0;
 
@@ -334,6 +471,7 @@ std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb
 		if (largestPath.empty() || s.size > largestSize) {
 			largestSize = s.size;
 			largestPath = s.path;
+			largestLowerName = lowerName;
 		}
 	}
 
@@ -344,6 +482,62 @@ std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb
 
 	// Fast path: single large .m2ts (>= 60% of total STREAM size)
 	if (largestSize > 0 && (double)largestSize >= (double)totalSize * 0.60) {
+		if (!isHttp && outLangs != nullptr) {
+			const std::vector<std::string> mplsExts = {".mpls"};
+			std::vector<SimpleEntry> playlists = listDirEntries(joinPath(bdmvDir, "PLAYLIST"), false, "", mplsExts, fb);
+			if (playlists.empty()) {
+				playlists = listDirEntries(joinPath(bdmvDir, "playlist"), false, "", mplsExts, fb);
+			}
+			std::sort(playlists.begin(), playlists.end(), [](const SimpleEntry &a, const SimpleEntry &b) {
+				return a.size > b.size;
+			});
+
+			const size_t maxPlaylists = std::min<size_t>(playlists.size(), 15);
+			const size_t maxReadBytes = 256 * 1024;
+			uint64_t bestDuration = 0;
+			TrackLangInfo bestLangs;
+			bool foundMatch = false;
+
+			for (size_t i = 0; i < maxPlaylists; i++) {
+				if (!isMplsExt(playlists[i].name)) continue;
+				std::vector<uint8_t> buf;
+				if (!readFilePrefix(playlists[i].path, maxReadBytes, buf)) continue;
+
+				MplsPlaylist pl;
+				if (!parseMpls(buf.data(), buf.size(), pl)) continue;
+				if (pl.langs.pidLangs.empty() && pl.langs.audioLangs.empty() && pl.langs.subLangs.empty()) continue;
+
+				bool refsLargest = false;
+				for (const auto &clip : pl.clipFiles) {
+					std::string lc = toLowerAscii(clip);
+					if (lc == largestLowerName) {
+						refsLargest = true;
+						break;
+					}
+					if (endsWithCI(lc, ".m2ts") && (lc.substr(0, lc.size() - 5) + ".mts") == largestLowerName) {
+						refsLargest = true;
+						break;
+					}
+				}
+				if (!refsLargest) continue;
+
+				if (!foundMatch || pl.durationTicks > bestDuration) {
+					bestDuration = pl.durationTicks;
+					bestLangs = std::move(pl.langs);
+					foundMatch = true;
+				}
+				if (pl.clipFiles.size() == 1 && pl.durationTicks >= 45000ULL * 600ULL) {
+					break;
+				}
+			}
+
+			if (foundMatch) {
+				*outLangs = std::move(bestLangs);
+				BDMV_LOG("BDMV: fast-path MPLS langs loaded (pids=%zu audio=%zu sub=%zu)\n",
+					outLangs->pidLangs.size(), outLangs->audioLangs.size(), outLangs->subLangs.size());
+			}
+		}
+
 		BDMV_LOG("BDMV: fast-path main stream %s (%llu/%llu)\n",
 			largestPath.c_str(), (unsigned long long)largestSize, (unsigned long long)totalSize);
 		return largestPath;
@@ -365,6 +559,7 @@ std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb
 
 		uint64_t bestDuration = 0;
 		std::vector<std::string> bestPaths;
+		TrackLangInfo bestLangs;
 
 		for (size_t i = 0; i < maxPlaylists; i++) {
 			if (!isMplsExt(playlists[i].name)) continue;
@@ -394,10 +589,14 @@ std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb
 			if (pl.durationTicks > bestDuration) {
 				bestDuration = pl.durationTicks;
 				bestPaths = std::move(resolvedClips);
+				bestLangs = std::move(pl.langs);
 			}
 		}
 
 		if (!bestPaths.empty()) {
+			if (outLangs != nullptr) {
+				*outLangs = std::move(bestLangs);
+			}
 			std::string target = buildEdlUri(bestPaths);
 			BDMV_LOG("BDMV: playlist main feature (%zu clips, %llu ticks): %s\n",
 				bestPaths.size(), (unsigned long long)bestDuration, target.c_str());

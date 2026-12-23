@@ -2,6 +2,7 @@
 #define NXMP_FILEINFO_H
 
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -12,6 +13,7 @@ public:
     class Track {
     public:
         int id;
+        int demux_id = -1;
         std::string type;
         std::string title = "Unknown";
         std::string language = "N/A";
@@ -57,6 +59,9 @@ public:
     std::string resumePath;
     const std::string &getResumePath() const { return resumePath.empty() ? path : resumePath; }
     std::vector<std::pair<std::string, std::string>> autoExtSubs;
+    std::unordered_map<int, std::string> bdmvPidLangs;
+    std::vector<std::string> bdmvAudioLangs;
+    std::vector<std::string> bdmvSubLangs;
     bool resumeSaved = false;
     long duration = 0;
 	long resume = 0;
