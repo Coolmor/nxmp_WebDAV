@@ -11,6 +11,7 @@
 #include "imgui_toggle.h"
 #include "imgui_toggle_presets.h"
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -476,6 +477,54 @@ namespace playerWindows{
 		item.rightmenu_first_item = true;
 	}
 
+	static std::string extractSubExtLower(const std::string &path) {
+		if (path.empty()) return "";
+		size_t end = path.find_first_of("?#");
+		std::string clean = (end == std::string::npos) ? path : path.substr(0, end);
+		size_t slash = clean.find_last_of("/\\");
+		std::string fname = (slash == std::string::npos) ? clean : clean.substr(slash + 1);
+		size_t dot = fname.find_last_of('.');
+		if (dot == std::string::npos || dot == 0 || dot + 1 >= fname.size()) return "";
+		std::string ext = fname.substr(dot + 1);
+		if (ext.size() > 8) return "";
+		for (char &c : ext) {
+			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) {
+				return "";
+			}
+			c = (char)std::tolower((unsigned char)c);
+		}
+		return ext;
+	}
+
+	static std::string formatSubCodecName(const std::string &codec) {
+		if (codec.empty()) return "";
+		std::string c = Utility::str_tolower(codec);
+		if (c == "hdmv_pgs_subtitle" || c == "pgs") return "pgs";
+		if (c == "subrip") return "srt";
+		if (c == "dvd_subtitle") return "vobsub";
+		if (c == "hdmv_text_subtitle") return "textst";
+		if (c == "webvtt") return "vtt";
+		if (c == "mov_text") return "tx3g";
+		if (c == "dvb_subtitle") return "dvbsub";
+		if (c == "dvb_teletext") return "teletext";
+		if (c == "eia_608") return "cc";
+		const std::string suffix = "_subtitle";
+		if (c.size() > suffix.size() && c.compare(c.size() - suffix.size(), suffix.size(), suffix) == 0) {
+			c.resize(c.size() - suffix.size());
+		}
+		return c;
+	}
+
+	static std::string formatSubtitleLabel(const fileInfo::Track &sub) {
+		if (sub.id == -1) return "";
+		if (sub.external) {
+			std::string ext = extractSubExtLower(sub.externalPath);
+			if (ext.empty()) ext = extractSubExtLower(sub.title);
+			if (!ext.empty()) return ext;
+		}
+		return formatSubCodecName(sub.codec);
+	}
+
 	void RightTrackSubWindow(bool *focus, bool *first_item){
 		playerWindows::SetupRightWindow();
 		if (ImGui::Begin("Right Menu Tracks Subs", nullptr, ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoScrollbar)) {
@@ -488,13 +537,14 @@ namespace playerWindows{
 				ImGui::Separator();
 				if(libmpv->getFileInfo() != nullptr){
 					for (unsigned int n = 0; n < libmpv->getFileInfo()->subtitles.size(); n++){
+						const fileInfo::Track &sub = libmpv->getFileInfo()->subtitles[n];
 						std::string itemid = "##" + std::to_string(n);
 						float currstartpos = ImGui::GetCursorPosX();
-						if (ImGui::Selectable(itemid.c_str(), libmpv->getFileInfo()->subtitles[n].selected, 0, ImVec2(0, 50))){
-							int selId = libmpv->getFileInfo()->subtitles[n].id;
-							bool isExt = libmpv->getFileInfo()->subtitles[n].external;
-							std::string extPath = libmpv->getFileInfo()->subtitles[n].externalPath;
-							std::string subTitle = libmpv->getFileInfo()->subtitles[n].title;
+						if (ImGui::Selectable(itemid.c_str(), sub.selected, 0, ImVec2(0, 50))){
+							int selId = sub.id;
+							bool isExt = sub.external;
+							std::string extPath = sub.externalPath;
+							std::string subTitle = sub.title;
 							libmpv->setSid(selId, item.playershowcontrols);
 							if (sqlitedb != nullptr) {
 								const std::string &resumeKey = libmpv->getFileInfo()->getResumePath();
@@ -509,9 +559,10 @@ namespace playerWindows{
 						}
 						ImGui::SameLine();
 						ImGui::SetCursorPosX(currstartpos);
-						ImGui::Text("#%d %s",libmpv->getFileInfo()->subtitles[n].id,libmpv->getFileInfo()->subtitles[n].title.c_str());
+						ImGui::Text("#%d %s", sub.id, sub.title.c_str());
 						ImGui::SetCursorPosY(ImGui::GetCursorPosY()-20.0f);
-						ImGui::Text("%s",libmpv->getFileInfo()->subtitles[n].language.c_str());
+						std::string subFormat = formatSubtitleLabel(sub);
+						ImGui::Text("%s", subFormat.c_str());
 					}
 				}
 				if (*first_item) {
