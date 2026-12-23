@@ -87,6 +87,7 @@ namespace Utility{
 	bool isPDFExtension(std::string path);
 	bool isArchiveExtension(std::string path);
 	bool isISOExtension(std::string path);
+	bool isBDMVExtension(const std::string &path);
 	bool isM3UExtension(std::string path);
 	
 

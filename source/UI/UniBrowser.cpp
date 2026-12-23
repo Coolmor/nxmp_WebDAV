@@ -5,6 +5,7 @@
 #include "utils.h"
 #include "localfiles.h"
 #include "Enigma2.h"
+#include "bdmv.h"
 
 #include "nxmp-i18n.h"
 
@@ -186,6 +187,18 @@ namespace Windows {
 										}else if(Utility::isM3UExtension(filebrowser->getOpenUrlPart()+thislist[n].path) && Utility::startWith(filebrowser->getOpenUrlPart()+thislist[n].path,"m3u0:/",false) == false){
 											filebrowser->OpenM3U(filebrowser->getOpenUrlPart()+thislist[n].path);
 											filebrowser->DirList(filebrowser->getBasePath(),configini->getshowHidden(false),Utility::getMediaExtensions());
+										}else if(Utility::isBDMVExtension(filebrowser->getOpenUrlPart()+thislist[n].path)){
+											std::string bdmvTarget = BDMV::resolveMainFeature(filebrowser->getOpenUrlPart()+thislist[n].path, filebrowser);
+											if(!bdmvTarget.empty()){
+												filebrowser->clearChecked();
+												libmpv->loadFile(bdmvTarget);
+												if(configini->getDbActive(true)){
+													libmpv->getFileInfo()->resume = sqlitedb->getResume(bdmvTarget);
+													if(libmpv->getFileInfo()->resume>0){
+														item.popupstate = POPUP_STATE_RESUME;
+													}
+												}
+											}
 										}else{
 											if(Utility::startWith(filebrowser->getOpenUrlPart()+thislist[n].path,"m3u0:/",false)){
 												//playlist->clearPlaylist();

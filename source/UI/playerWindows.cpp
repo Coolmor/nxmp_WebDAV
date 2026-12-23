@@ -437,6 +437,13 @@ namespace playerWindows{
 		if (libmpv != nullptr && libmpv->getFileInfo() != nullptr) {
 			videoPath = libmpv->getFileInfo()->path;
 		}
+		if (Utility::startWith(videoPath, "edl://", false) && filebrowser != nullptr) {
+			if (filebrowser->myhttp != nullptr) {
+				videoPath = filebrowser->getOpenUrlPart() + filebrowser->getCurrentPath();
+			} else {
+				videoPath = filebrowser->getCurrentPath();
+			}
+		}
 
 		if ((Utility::startWith(videoPath, "http://", false) || Utility::startWith(videoPath, "https://", false))
 			&& filebrowser != nullptr && filebrowser->myhttp != nullptr) {

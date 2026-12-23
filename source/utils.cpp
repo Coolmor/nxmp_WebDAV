@@ -197,19 +197,27 @@ namespace Utility{
 					".gz",
 					".cbr",
 					".cbz",
-					".pdf"
+					".pdf",
+					".bdmv"
 			};
 		}else{
 			supportedExtensions = cleaned;
 			bool has_pdf = false;
+			bool has_bdmv = false;
 			for(const auto &e : supportedExtensions){
-				if(toLower(e) == ".pdf"){
+				std::string lower = toLower(e);
+				if(lower == ".pdf"){
 					has_pdf = true;
-					break;
+				}
+				if(lower == ".bdmv"){
+					has_bdmv = true;
 				}
 			}
 			if(!has_pdf){
 				supportedExtensions.push_back(".pdf");
+			}
+			if(!has_bdmv){
+				supportedExtensions.push_back(".bdmv");
 			}
 		}
 	}
@@ -623,6 +631,10 @@ std::string KeyboardCall (std::string hint, std::string text){
 		}
 											
 		return false;
+	}
+
+	bool isBDMVExtension(const std::string &path){
+		return Utility::endsWith(path, ".bdmv", false);
 	}
 	
 	bool isM3UExtension(std::string path){
