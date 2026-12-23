@@ -512,6 +512,8 @@ void libMpv::getfileInfo() {
                         }
                     } else if (key == "selected") {
 						stream.selected = (bool)node.u.list->values[i].u.list->values[n].u.flag;
+					} else if (key == "external" && node.u.list->values[i].u.list->values[n].format == MPV_FORMAT_FLAG) {
+						stream.external = (node.u.list->values[i].u.list->values[n].u.flag != 0);
 					}
                 }
                 streams.push_back(stream);
@@ -695,6 +697,7 @@ void libMpv::refreshSubtitles() {
 				}
 
 				if (stream.type == "sub") {
+					stream.external = isExternal;
 					if (stream.title.empty() && !externalFilename.empty()) {
 						size_t slash = externalFilename.find_last_of("/\\");
 						stream.title = (slash != std::string::npos) ? externalFilename.substr(slash + 1) : externalFilename;

@@ -22,6 +22,7 @@ public:
         int height;
 		bool albumart = false;
 		bool selected = false;
+		bool external = false;
     };
 	
 	class Chapter{

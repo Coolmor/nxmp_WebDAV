@@ -212,6 +212,7 @@ struct WebDAVFileHandle {
 	// Overflow staging buffer touched exclusively by prefetch_thread
 	std::vector<uint8_t> overflow;
 	size_t overflow_head = 0;
+	size_t bytes_in_perform = 0;
 
 	std::thread prefetch_thread;
 	std::atomic<bool> stop_flag{false};
@@ -399,14 +400,16 @@ struct WebDAVFileHandle {
 		auto flush_overflow = [&]() -> bool {
 			if (overflow_head >= overflow.size()) return true;
 			size_t written = 0;
+			size_t prev_count = 0;
 			{
 				std::scoped_lock rlk(ring_mutex);
+				prev_count = ring_count;
 				size_t rem = overflow.size() - overflow_head;
 				written = ringWriteLocked(overflow.data() + overflow_head, rem);
 				overflow_head += written;
 				stream_produced_offset += static_cast<off_t>(written);
 			}
-			if (written > 0) {
+			if (written > 0 && prev_count == 0) {
 				ring_cv.notify_one();
 			}
 			if (overflow_head >= overflow.size()) {
@@ -461,6 +464,7 @@ struct WebDAVFileHandle {
 				}
 
 				int still_running = 0;
+				bytes_in_perform = 0;
 				CURLMcode mc = curl_multi_perform(multi, &still_running);
 				if (mc != CURLM_OK) {
 					done = true;
@@ -481,8 +485,8 @@ struct WebDAVFileHandle {
 					break;
 				}
 
-				// If callback spilled into overflow, pause polling until reader drains ring
-				if (overflow_head < overflow.size()) {
+				// If callback spilled into overflow or delivered data, loop immediately without polling
+				if (overflow_head < overflow.size() || bytes_in_perform > 0) {
 					continue;
 				}
 
@@ -624,18 +628,21 @@ struct WebDAVFileHandle {
 		}
 
 		if (realsize > 0) {
+			fh->bytes_in_perform += realsize;
 			const auto *bytes = static_cast<const uint8_t *>(contents);
 			if (fh->overflow_head < fh->overflow.size()) {
 				fh->overflow.insert(fh->overflow.end(), bytes, bytes + realsize);
 				return realsize;
 			}
 			size_t written = 0;
+			size_t prev_count = 0;
 			{
 				std::scoped_lock rlk(fh->ring_mutex);
+				prev_count = fh->ring_count;
 				written = fh->ringWriteLocked(bytes, realsize);
 				fh->stream_produced_offset += static_cast<off_t>(written);
 			}
-			if (written > 0) {
+			if (written > 0 && prev_count == 0) {
 				fh->ring_cv.notify_one();
 			}
 			if (written < realsize) {

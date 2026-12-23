@@ -492,8 +492,9 @@ namespace playerWindows{
 						float currstartpos = ImGui::GetCursorPosX();
 						if (ImGui::Selectable(itemid.c_str(), libmpv->getFileInfo()->subtitles[n].selected, 0, ImVec2(0, 50))){
 							int selId = libmpv->getFileInfo()->subtitles[n].id;
+							bool isExt = libmpv->getFileInfo()->subtitles[n].external;
 							libmpv->setSid(selId, item.playershowcontrols);
-							if (selId == -1 && sqlitedb != nullptr) {
+							if ((selId == -1 || !isExt) && sqlitedb != nullptr) {
 								sqlitedb->deleteExtSub(libmpv->getFileInfo()->getResumePath());
 							}
 						}
