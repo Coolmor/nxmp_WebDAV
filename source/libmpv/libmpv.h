@@ -77,6 +77,8 @@ public:
 	void setVid(int id, bool osd);
 	void setAid(int id, bool osd);
 	void setSid(int id, bool osd);
+	bool addExternalSub(const std::string &_path, const std::string &_title, bool osd = true);
+	void refreshSubtitles();
 	
 	void setAspectRatio(double ratio,bool osd);
 	

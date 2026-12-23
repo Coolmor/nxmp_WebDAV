@@ -732,6 +732,9 @@ namespace GUI {
 						else if(item.rightmenustate == PLAYER_RIGHT_MENU_TRACKS_VIDEO||item.rightmenustate == PLAYER_RIGHT_MENU_TRACKS_AUDIO||item.rightmenustate == PLAYER_RIGHT_MENU_TRACKS_SUB){
 							item.rightmenustate = PLAYER_RIGHT_MENU_TRACKS;
 						}
+						else if(item.rightmenustate == PLAYER_RIGHT_MENU_TRACKS_SUB_EXT){
+							playerWindows::CloseExtSubBrowser();
+						}
 						else if(item.rightmenustate == PLAYER_RIGHT_MENU_CHAPTERS){
 							item.rightmenustate = PLAYER_RIGHT_MENU_HOME;
 						}
@@ -1150,6 +1153,9 @@ namespace GUI {
 					break;
 				case PLAYER_RIGHT_MENU_TRACKS_SUB:
 					playerWindows::RightTrackSubWindow(&item.rightmenu_focus,&item.rightmenu_first_item);
+					break;
+				case PLAYER_RIGHT_MENU_TRACKS_SUB_EXT:
+					playerWindows::RightTrackSubExtWindow(&item.rightmenu_focus,&item.rightmenu_first_item);
 					break;
 				case PLAYER_RIGHT_MENU_CHAPTERS:
 					playerWindows::RightChapterWindow(&item.rightmenu_focus,&item.rightmenu_first_item);

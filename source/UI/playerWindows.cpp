@@ -10,6 +10,13 @@
 #include "SwitchSys.h"
 #include "imgui_toggle.h"
 #include "imgui_toggle_presets.h"
+#include <algorithm>
+#include <cfloat>
+#include <dirent.h>
+#include <sys/stat.h>
+#ifdef __SWITCH__
+#include <sys/iosupport.h>
+#endif
 
 
 
@@ -304,34 +311,290 @@ namespace playerWindows{
 		playerWindows::ExitWindow();
 	}
 	
+	static PLAYER_RIGHT_MENU_STATES extSubReturnState = PLAYER_RIGHT_MENU_TRACKS_SUB;
+	static std::string extSubCurrentPath = "/";
+	static std::string extSubRootPath = "/";
+	static std::string extSubVideoDir = "/";
+	static std::string extSubVideoRoot = "/";
+	static std::string extSubUrlPrefix = "";
+	static bool extSubIsHttp = false;
+	static bool extSubOnSd = false;
+	static std::vector<FS::FileEntry> extSubEntries;
+	static std::string extSubError = "";
+
+	static std::string getParentDir(const std::string &path, const std::string &rootPath) {
+		std::string norm = path;
+		while (norm.size() > rootPath.size() && !norm.empty() && norm.back() == '/') {
+			norm.pop_back();
+		}
+		if (norm.size() <= rootPath.size()) {
+			return rootPath;
+		}
+		size_t lastSlash = norm.find_last_of('/');
+		if (lastSlash == std::string::npos || lastSlash < rootPath.size()) {
+			return rootPath;
+		}
+		if (lastSlash == 0) {
+			return "/";
+		}
+		if (norm[lastSlash - 1] == ':') {
+			return rootPath;
+		}
+		return norm.substr(0, lastSlash);
+	}
+
+	static void listSubDirectory(const std::string &dirPath, bool isHttp) {
+		extSubEntries.clear();
+		extSubError.clear();
+
+		if (isHttp && filebrowser != nullptr && filebrowser->myhttp != nullptr) {
+			HTTPDir tmpHttp(filebrowser->path);
+			tmpHttp.DirList(dirPath, Utility::getSubtitleExtensions());
+			extSubEntries = tmpHttp.getCurrList();
+			return;
+		}
+
+		if (dirPath.empty()) {
+			extSubError = "Invalid directory path";
+			return;
+		}
+
+		DIR *dir = opendir(dirPath.c_str());
+		if (dir == nullptr) {
+			extSubError = "Failed to open directory: " + dirPath;
+			return;
+		}
+
+		bool isDevoptab = (dirPath.find(":/") != std::string::npos);
+#ifdef __SWITCH__
+		if (isDevoptab) {
+			auto *reent = __syscall_getreent();
+			auto *devoptab = devoptab_list[dir->dirData->device];
+			while (true) {
+				reent->deviceData = devoptab->deviceData;
+				struct stat st{0};
+				if (devoptab->dirnext_r(reent, dir->dirData, dir->fileData.d_name, &st)) {
+					break;
+				}
+				const char *name = dir->fileData.d_name;
+				if (!name || name[0] == '\0' || name[0] == '.') {
+					continue;
+				}
+				bool isDir = S_ISDIR(st.st_mode);
+				if (!isDir && !Utility::isSubtitleExtension(name)) {
+					continue;
+				}
+				FS::FileEntry entry;
+				entry.name = name;
+				entry.path = FS::removeLastSlash(dirPath) + "/" + entry.name;
+				entry.size = (size_t)st.st_size;
+				entry.type = isDir ? FS::FileEntryType::Directory : FS::FileEntryType::File;
+				entry.is_valid = 1;
+				extSubEntries.push_back(entry);
+			}
+			closedir(dir);
+			std::sort(extSubEntries.begin(), extSubEntries.end(), FS::SortNameAsc);
+			return;
+		}
+#else
+		(void)isDevoptab;
+#endif
+		struct dirent *ent;
+		while ((ent = readdir(dir)) != nullptr) {
+			const char *name = ent->d_name;
+			if (!name || name[0] == '\0' || name[0] == '.') {
+				continue;
+			}
+			std::string fullPath = (dirPath == "/" ? "/" : FS::removeLastSlash(dirPath) + "/") + std::string(name);
+			struct stat st{0};
+			if (stat(fullPath.c_str(), &st) != 0) {
+				continue;
+			}
+			bool isDir = S_ISDIR(st.st_mode);
+			if (!isDir && !Utility::isSubtitleExtension(name)) {
+				continue;
+			}
+			FS::FileEntry entry;
+			entry.name = name;
+			entry.path = fullPath;
+			entry.size = (size_t)st.st_size;
+			entry.type = isDir ? FS::FileEntryType::Directory : FS::FileEntryType::File;
+			entry.is_valid = 1;
+			extSubEntries.push_back(entry);
+		}
+		closedir(dir);
+		std::sort(extSubEntries.begin(), extSubEntries.end(), FS::SortNameAsc);
+	}
+
+	void OpenExtSubBrowser(int returnState) {
+		extSubReturnState = static_cast<PLAYER_RIGHT_MENU_STATES>(returnState);
+		extSubIsHttp = false;
+		extSubUrlPrefix.clear();
+		extSubVideoRoot = "/";
+		extSubVideoDir = "/";
+
+		std::string videoPath;
+		if (libmpv != nullptr && libmpv->getFileInfo() != nullptr) {
+			videoPath = libmpv->getFileInfo()->path;
+		}
+
+		if ((Utility::startWith(videoPath, "http://", false) || Utility::startWith(videoPath, "https://", false))
+			&& filebrowser != nullptr && filebrowser->myhttp != nullptr) {
+			extSubIsHttp = true;
+			extSubUrlPrefix = filebrowser->getOpenUrlPart();
+			extSubVideoRoot = filebrowser->myhttp->getBasePath();
+			extSubVideoDir = filebrowser->myhttp->getCurrPath();
+		} else {
+			size_t colonPos = videoPath.find(":/");
+			if (colonPos != std::string::npos) {
+				extSubVideoRoot = videoPath.substr(0, colonPos + 2);
+				extSubVideoDir = getParentDir(videoPath, extSubVideoRoot);
+			} else if (!videoPath.empty() && videoPath[0] == '/') {
+				extSubVideoRoot = "/";
+				extSubVideoDir = getParentDir(videoPath, "/");
+			}
+		}
+
+		extSubOnSd = (extSubVideoRoot == "/" && !extSubIsHttp);
+		extSubRootPath = extSubVideoRoot;
+		extSubCurrentPath = extSubVideoDir;
+		listSubDirectory(extSubCurrentPath, extSubIsHttp);
+
+		item.rightmenustate = PLAYER_RIGHT_MENU_TRACKS_SUB_EXT;
+		item.rightmenu_first_item = true;
+	}
+
+	void CloseExtSubBrowser() {
+		item.rightmenustate = extSubReturnState;
+		item.rightmenu_first_item = true;
+	}
+
 	void RightTrackSubWindow(bool *focus, bool *first_item){
 		playerWindows::SetupRightWindow();
 		if (ImGui::Begin("Right Menu Tracks Subs", nullptr, ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoScrollbar)) {
 			ImGui::SetNextWindowFocus();
-			if (ImGui::BeginListBox("Sub Tracks Menu",ImVec2(200.0f, 720.0f*multiplyRes))){
+			if (ImGui::BeginListBox("Sub Tracks Menu",ImVec2(200.0f*multiplyRes, 720.0f*multiplyRes))){
+				const char *loadExtLabel = "+ Load External Sub##load_ext_sub";
+				if (ImGui::Selectable(loadExtLabel, false, 0, ImVec2(0, 40*multiplyRes))){
+					OpenExtSubBrowser(PLAYER_RIGHT_MENU_TRACKS_SUB);
+				}
+				ImGui::Separator();
 				if(libmpv->getFileInfo() != nullptr){
-				for (unsigned int n = 0; n < libmpv->getFileInfo()->subtitles.size(); n++){
-					static int selected = -1;
-					std::string itemid = "##" + std::to_string(n);
-					float currstartpos = ImGui::GetCursorPosX();
-					if (ImGui::Selectable(itemid.c_str(), selected == n,0,ImVec2(0, 50))){
-						libmpv->setSid(libmpv->getFileInfo()->subtitles[n].id,item.playershowcontrols);
+					for (unsigned int n = 0; n < libmpv->getFileInfo()->subtitles.size(); n++){
+						std::string itemid = "##" + std::to_string(n);
+						float currstartpos = ImGui::GetCursorPosX();
+						if (ImGui::Selectable(itemid.c_str(), libmpv->getFileInfo()->subtitles[n].selected, 0, ImVec2(0, 50))){
+							libmpv->setSid(libmpv->getFileInfo()->subtitles[n].id, item.playershowcontrols);
+						}
+						ImGui::SameLine();
+						ImGui::SetCursorPosX(currstartpos);
+						ImGui::Text("#%d %s",libmpv->getFileInfo()->subtitles[n].id,libmpv->getFileInfo()->subtitles[n].title.c_str());
+						ImGui::SetCursorPosY(ImGui::GetCursorPosY()-20.0f);
+						ImGui::Text("%s",libmpv->getFileInfo()->subtitles[n].language.c_str());
 					}
-					ImGui::SameLine();
-					ImGui::SetCursorPosX(currstartpos);
-					ImGui::Text("#%d %s",libmpv->getFileInfo()->subtitles[n].id,libmpv->getFileInfo()->subtitles[n].title.c_str());
-					ImGui::SetCursorPosY(ImGui::GetCursorPosY()-20.0f);
-					ImGui::Text("%s",libmpv->getFileInfo()->subtitles[n].language.c_str());
-		
 				}
 				if (*first_item) {
-						std::string itemid = "##" + std::to_string(0);
-						ImGui::SetFocusID(ImGui::GetID(itemid.c_str()), ImGui::GetCurrentWindow());
-						*first_item = false;
-					}
+					ImGui::SetFocusID(ImGui::GetID(loadExtLabel), ImGui::GetCurrentWindow());
+					*first_item = false;
 				}
 			}
 			ImGui::EndListBox();
+		}
+		playerWindows::ExitWindow();
+	}
+
+	void RightTrackSubExtWindow(bool *focus, bool *first_item) {
+		ImGui::SetNextWindowPos(ImVec2(210.0f * multiplyRes, 80.0f * multiplyRes), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(860.0f * multiplyRes, 560.0f * multiplyRes), ImGuiCond_Always);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.85f));
+
+		if (ImGui::Begin("Load External Subtitle", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar)) {
+			ImGui::SetNextWindowFocus();
+			ImGui::Text("Load External Subtitle");
+			ImGui::TextDisabled("%s", extSubCurrentPath.c_str());
+			ImGui::Separator();
+
+			float listHeight = ImGui::GetContentRegionAvail().y - 36.0f * multiplyRes;
+			if (ImGui::BeginListBox("##ExtSubList", ImVec2(-FLT_MIN, listHeight))) {
+				std::string firstId;
+				bool navigated = false;
+
+				if (extSubVideoRoot != "/" || extSubIsHttp) {
+					const char *toggleLabel = extSubOnSd ? "[Back to Video Folder]##extsub_toggle" : "[Switch to SD Card (/)]##extsub_toggle";
+					if (firstId.empty()) firstId = toggleLabel;
+					if (ImGui::Selectable(toggleLabel, false, 0, ImVec2(0, 34 * multiplyRes))) {
+						extSubOnSd = !extSubOnSd;
+						if (extSubOnSd) {
+							extSubRootPath = "/";
+							extSubCurrentPath = "/";
+							listSubDirectory(extSubCurrentPath, false);
+						} else {
+							extSubRootPath = extSubVideoRoot;
+							extSubCurrentPath = extSubVideoDir;
+							listSubDirectory(extSubCurrentPath, extSubIsHttp);
+						}
+						*first_item = true;
+						navigated = true;
+					}
+				}
+
+				if (!navigated && extSubCurrentPath != extSubRootPath) {
+					const char *parentLabel = "[..] Parent Directory##extsub_parent";
+					if (firstId.empty()) firstId = parentLabel;
+					if (ImGui::Selectable(parentLabel, false, 0, ImVec2(0, 34 * multiplyRes))) {
+						extSubCurrentPath = getParentDir(extSubCurrentPath, extSubRootPath);
+						listSubDirectory(extSubCurrentPath, extSubIsHttp && !extSubOnSd);
+						*first_item = true;
+						navigated = true;
+					}
+				}
+
+				if (!extSubError.empty()) {
+					ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s", extSubError.c_str());
+				} else if (extSubEntries.empty()) {
+					ImGui::TextDisabled("No subtitle files found in this folder");
+				}
+
+				if (!navigated) {
+					for (size_t n = 0; n < extSubEntries.size(); n++) {
+						const FS::FileEntry &entry = extSubEntries[n];
+						std::string label;
+						if (entry.type == FS::FileEntryType::Directory) {
+							label = "[DIR] " + entry.name + "##extsub_" + std::to_string(n);
+						} else {
+							label = entry.name + "##extsub_" + std::to_string(n);
+						}
+						if (firstId.empty()) firstId = label;
+
+						if (ImGui::Selectable(label.c_str(), false, 0, ImVec2(0, 34 * multiplyRes))) {
+							if (entry.type == FS::FileEntryType::Directory) {
+								extSubCurrentPath = entry.path;
+								listSubDirectory(extSubCurrentPath, extSubIsHttp && !extSubOnSd);
+								*first_item = true;
+								break;
+							} else {
+								std::string fullPath = (extSubIsHttp && !extSubOnSd) ? (extSubUrlPrefix + entry.path) : entry.path;
+								if (libmpv != nullptr && libmpv->addExternalSub(fullPath, entry.name, true)) {
+									CloseExtSubBrowser();
+								} else {
+									extSubError = "Failed to load subtitle: " + entry.name;
+								}
+								break;
+							}
+						}
+					}
+				}
+
+				if (*first_item && !firstId.empty()) {
+					ImGui::SetFocusID(ImGui::GetID(firstId.c_str()), ImGui::GetCurrentWindow());
+					*first_item = false;
+				}
+				ImGui::EndListBox();
+			}
+
+			ImGui::Separator();
+			ImGui::Text(FONT_A_BUTTON " Select / Open   " FONT_B_BUTTON " Back");
 		}
 		playerWindows::ExitWindow();
 	}
@@ -632,6 +895,10 @@ namespace playerWindows{
 		if (ImGui::Begin("Right Menu Sub", nullptr, ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoScrollbar)) {
 				ImGui::PushItemWidth(200-10);
 				auto windowWidth = ImGui::GetWindowSize().x;
+				if(ImGui::Button("Load External Sub",ImVec2(190, 30))){
+					OpenExtSubBrowser(PLAYER_RIGHT_MENU_SUB);
+				}
+				ImGui::Separator();
 				if(ImGui::Button("Reset to Default",ImVec2(190, 30))){
 					drag_subpos = 100;
 					drag_subdelay = 0.0f;

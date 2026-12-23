@@ -63,6 +63,8 @@ namespace Utility{
 	
 	std::vector<std::string> getMediaExtensions();
 	void setMediaExtensions(std::vector<std::string> myext);
+	std::vector<std::string> getSubtitleExtensions();
+	bool isSubtitleExtension(const std::string &path);
 	std::string humanSize(size_t bytes);
 	std::string str_tolower(std::string s);
 	std::vector<lang_code_struct> getLanguages();

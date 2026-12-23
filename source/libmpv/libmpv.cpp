@@ -594,6 +594,94 @@ void libMpv::setSid(int id, bool osd) {
 	}
 }
 
+void libMpv::refreshSubtitles() {
+	if (!handle || !fileinfo) return;
+
+	fileinfo->subtitles.clear();
+	fileInfo::Track dummysubstream{};
+	dummysubstream.id = -1;
+	dummysubstream.title = "None";
+	fileinfo->subtitles.push_back(dummysubstream);
+
+	bool anySelected = false;
+	mpv_node node{};
+	if (mpv_get_property(handle, "track-list", MPV_FORMAT_NODE, &node) >= 0) {
+		if (node.format == MPV_FORMAT_NODE_ARRAY && node.u.list != nullptr) {
+			for (int i = 0; i < node.u.list->num; i++) {
+				const mpv_node &itemNode = node.u.list->values[i];
+				if (itemNode.format != MPV_FORMAT_NODE_MAP || itemNode.u.list == nullptr) continue;
+
+				fileInfo::Track stream{};
+				bool isExternal = false;
+				std::string externalFilename;
+
+				for (int n = 0; n < itemNode.u.list->num; n++) {
+					std::string key = itemNode.u.list->keys[n];
+					const mpv_node &val = itemNode.u.list->values[n];
+					if (key == "type" && val.format == MPV_FORMAT_STRING && val.u.string) {
+						stream.type = val.u.string;
+					} else if (key == "id" && val.format == MPV_FORMAT_INT64) {
+						stream.id = (int)val.u.int64;
+					} else if (key == "title" && val.format == MPV_FORMAT_STRING && val.u.string) {
+						stream.title = val.u.string;
+					} else if (key == "lang" && val.format == MPV_FORMAT_STRING && val.u.string) {
+						stream.language = val.u.string;
+					} else if (key == "codec" && val.format == MPV_FORMAT_STRING && val.u.string) {
+						stream.codec = val.u.string;
+					} else if (key == "selected" && val.format == MPV_FORMAT_FLAG) {
+						stream.selected = (val.u.flag != 0);
+					} else if (key == "external" && val.format == MPV_FORMAT_FLAG) {
+						isExternal = (val.u.flag != 0);
+					} else if (key == "external-filename" && val.format == MPV_FORMAT_STRING && val.u.string) {
+						externalFilename = val.u.string;
+					}
+				}
+
+				if (stream.type == "sub") {
+					if (stream.title.empty() && !externalFilename.empty()) {
+						size_t slash = externalFilename.find_last_of("/\\");
+						stream.title = (slash != std::string::npos) ? externalFilename.substr(slash + 1) : externalFilename;
+					}
+					if (isExternal && stream.language.empty()) {
+						stream.language = "External";
+					}
+					if (stream.selected) {
+						anySelected = true;
+						fileinfo->playbackInfo.sub_id = stream.id;
+					}
+					fileinfo->subtitles.push_back(stream);
+				}
+			}
+		}
+		mpv_free_node_contents(&node);
+	}
+
+	if (!anySelected && !fileinfo->subtitles.empty()) {
+		fileinfo->subtitles[0].selected = true;
+		fileinfo->playbackInfo.sub_id = -1;
+	}
+}
+
+bool libMpv::addExternalSub(const std::string &_path, const std::string &_title, bool osd) {
+	if (!handle || _path.empty()) return false;
+
+	const char *cmd[] = {"sub-add", _path.c_str(), "select", _title.c_str(), NULL};
+	int err = mpv_command(handle, cmd);
+	if (err < 0) {
+		NXLOG::ERRORLOG("MPV sub-add failed (%s): %s\n", _path.c_str(), mpv_error_string(err));
+		return false;
+	}
+
+	refreshSubtitles();
+
+	if (osd) {
+		std::string msg = "Sub: " + _title;
+		const char *osdcmd[] = {"show-text", msg.c_str(), "2500", NULL};
+		mpv_command(handle, osdcmd);
+	}
+	return true;
+}
+
 void libMpv::setAspectRatio(double ratio,bool osd){
 	mpv_set_property_async(handle, 0,"video-aspect-override", MPV_FORMAT_DOUBLE, &ratio);
 }

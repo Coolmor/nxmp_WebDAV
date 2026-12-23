@@ -218,6 +218,25 @@ namespace Utility{
    
 		return supportedExtensions;
 	}
+
+	std::vector<std::string> getSubtitleExtensions() {
+		return {
+			".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".lrc",
+			".smi", ".sami", ".mks", ".pgs", ".ttml", ".dfxp", ".scc", ".sbv",
+			".usf", ".utf", ".utf8", ".utf-8", ".rt", ".jss", ".aqt", ".pjs",
+			".mpl", ".mpsub", ".vplayer", ".txt"
+		};
+	}
+
+	bool isSubtitleExtension(const std::string &path) {
+		std::vector<std::string> exts = getSubtitleExtensions();
+		for (const auto &ext : exts) {
+			if (Utility::endsWith(path, ext, false)) {
+				return true;
+			}
+		}
+		return false;
+	}
 	
 	std::vector<lang_code_struct> getLanguages() {
     return {
