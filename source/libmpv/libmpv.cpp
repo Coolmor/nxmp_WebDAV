@@ -72,8 +72,20 @@ libMpv::libMpv(const std::string &configDir) {
 	mpv_set_option_string(handle, "image-display-duration", "inf");
 
 	mpv_set_option_string(handle, "hdr-compute-peak", "no");
+	mpv_set_option_string(handle, "cache", "yes");
+	mpv_set_option_string(handle, "cache-on-disk", "no");
 	mpv_set_option_string(handle, "demuxer-seekable-cache", "yes");
-	mpv_set_option_string(handle, "demuxer-readahead-secs", std::to_string(configini->getDemuxCache(false)).c_str());
+	mpv_set_option_string(handle, "demuxer-max-bytes", "128MiB");
+	mpv_set_option_string(handle, "demuxer-max-back-bytes", "32MiB");
+	mpv_set_option_string(handle, "stream-buffer-size", "512KiB");
+	mpv_set_option_string(handle, "cache-pause", "yes");
+	mpv_set_option_string(handle, "cache-pause-initial", "yes");
+	mpv_set_option_string(handle, "cache-pause-wait", "3");
+	{
+		int readahead = configini->getDemuxCache(false);
+		if (readahead < 30) readahead = 30;
+		mpv_set_option_string(handle, "demuxer-readahead-secs", std::to_string(readahead).c_str());
+	}
 	
 	
 	/* FIX FOR HIGH GPU LOAD WITH MPV > 0.36 */
@@ -169,7 +181,7 @@ libMpv::libMpv(const std::string &configDir) {
 	
 }
 
-void libMpv::loadFile(std::string _path){
+void libMpv::loadFile(std::string _path, std::string _resumePath){
 	
 	if(!Stopped()){
 		
@@ -188,6 +200,7 @@ void libMpv::loadFile(std::string _path){
 	
 	
 	fileinfo->path = _path;
+	fileinfo->resumePath = _resumePath.empty() ? _path : _resumePath;
 	stopped_state.store(false);
 	paused_state.store(false);
 	const char *cmd[] = {"loadfile",  _path.c_str(), NULL};
@@ -354,12 +367,13 @@ void libMpv::Stop() {
 	
 void libMpv::seek(double position,bool osd) {
 	if(position <=0)position = 0;
+	std::string posStr = std::to_string(position);
 	if(osd){
-		std::string cmd = "seek " + std::to_string(position) + " absolute";
-		mpv_command_string(handle, cmd.c_str());
+		const char *cmd[] = {"seek", posStr.c_str(), "absolute", NULL};
+		mpv_command_async(handle, 0, cmd);
 	}else{
-		std::string cmd = "no-osd seek " + std::to_string(position) + " absolute";
-		mpv_command_string(handle, cmd.c_str());
+		const char *cmd[] = {"no-osd", "seek", posStr.c_str(), "absolute", NULL};
+		mpv_command_async(handle, 0, cmd);
 	}
 }
 
@@ -559,57 +573,62 @@ void libMpv::getfileInfo() {
 }
 
 void libMpv::setVid(int id, bool osd) {
-    if (id > -1) {
+    if (id > -1 && fileinfo != nullptr) {
         for(int i=0;i<fileinfo->videos.size();i++){
 			if(fileinfo->videos[i].selected)fileinfo->videos[i].selected=false;
 			if(fileinfo->videos[i].id == id)fileinfo->videos[i].selected=true;
 		}
+		std::string idStr = std::to_string(id);
 		if(osd){
-			std::string cmd = "set vid " + std::to_string(id);
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"set", "vid", idStr.c_str(), NULL};
+			mpv_command_async(handle, 0, cmd);
 		}else{
-			std::string cmd = "no-osd set vid " + std::to_string(id);
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"no-osd", "set", "vid", idStr.c_str(), NULL};
+			mpv_command_async(handle, 0, cmd);
 		}
     }
 }
 
 void libMpv::setAid(int id, bool osd) {
-    if (id > -1) {
+    if (id > -1 && fileinfo != nullptr) {
 		for(int i=0;i<fileinfo->audios.size();i++){
 			if(fileinfo->audios[i].selected)fileinfo->audios[i].selected=false;
 			if(fileinfo->audios[i].id == id)fileinfo->audios[i].selected=true;
 		}
+		std::string idStr = std::to_string(id);
 		if(osd){
-			std::string cmd = "set aid " + std::to_string(id);
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"set", "aid", idStr.c_str(), NULL};
+			mpv_command_async(handle, 0, cmd);
 		}else{
-			std::string cmd = "no-osd set aid " + std::to_string(id);
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"no-osd", "set", "aid", idStr.c_str(), NULL};
+			mpv_command_async(handle, 0, cmd);
 		}
     }
 }
 
 void libMpv::setSid(int id, bool osd) {
-    for(int i=0;i<fileinfo->subtitles.size();i++){
-		if(fileinfo->subtitles[i].selected)fileinfo->subtitles[i].selected=false;
-		if(fileinfo->subtitles[i].id == id)fileinfo->subtitles[i].selected=true;
+    if(fileinfo != nullptr){
+		for(int i=0;i<fileinfo->subtitles.size();i++){
+			if(fileinfo->subtitles[i].selected)fileinfo->subtitles[i].selected=false;
+			if(fileinfo->subtitles[i].id == id)fileinfo->subtitles[i].selected=true;
+		}
 	}
 	if(id == -1){
 		if(osd){
-			std::string cmd = "set sid no";
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"set", "sid", "no", NULL};
+			mpv_command_async(handle, 0, cmd);
 		}else{
-			std::string cmd = "no-osd set sid no";
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"no-osd", "set", "sid", "no", NULL};
+			mpv_command_async(handle, 0, cmd);
 		}
 	}else{
+		std::string idStr = std::to_string(id);
 		if(osd){
-			std::string cmd = "set sid " + std::to_string(id);
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"set", "sid", idStr.c_str(), NULL};
+			mpv_command_async(handle, 0, cmd);
 		}else{
-			std::string cmd = "no-osd set sid " + std::to_string(id);
-			mpv_command_string(handle, cmd.c_str());
+			const char *cmd[] = {"no-osd", "set", "sid", idStr.c_str(), NULL};
+			mpv_command_async(handle, 0, cmd);
 		}
 	}
 }
@@ -686,18 +705,16 @@ bool libMpv::addExternalSub(const std::string &_path, const std::string &_title,
 	if (!handle || _path.empty()) return false;
 
 	const char *cmd[] = {"sub-add", _path.c_str(), "select", _title.c_str(), NULL};
-	int err = mpv_command(handle, cmd);
+	int err = mpv_command_async(handle, MPV_REPLY_SUB_ADD, cmd);
 	if (err < 0) {
-		NXLOG::ERRORLOG("MPV sub-add failed (%s): %s\n", _path.c_str(), mpv_error_string(err));
+		NXLOG::ERRORLOG("MPV sub-add async failed (%s): %s\n", _path.c_str(), mpv_error_string(err));
 		return false;
 	}
-
-	refreshSubtitles();
 
 	if (osd) {
 		std::string msg = "Sub: " + _title;
 		const char *osdcmd[] = {"show-text", msg.c_str(), "2500", NULL};
-		mpv_command(handle, osdcmd);
+		mpv_command_async(handle, 0, osdcmd);
 	}
 	return true;
 }
@@ -997,6 +1014,7 @@ void libMpv::resetFileInfo(){
 	if(fileinfo!= NULL){
 		fileinfo->title = "Unknown";
 		fileinfo->path = "";
+		fileinfo->resumePath = "";
 		fileinfo->duration = 0;
 		fileinfo->resume = 0;
 		fileinfo->bit_rate = 0;

@@ -141,29 +141,21 @@ void SQLiteDB::UpdateDB(){
 
 
 bool SQLiteDB::haveResume(std::string path){
-	
-	std::string sqlquery = "SELECT * from FILERESUME WHERE Path=";
-	sqlquery.append("\"");
-	sqlquery.append(path);
-	sqlquery.append("\"");
-	
-	sqlite3_stmt *res;
-	int rc = sqlite3_prepare_v2(db, sqlquery.c_str(), -1, &res, NULL);
-	if (rc != SQLITE_OK) {
-	
+	if(!db) return false;
+	const char *sqlquery = "SELECT 1 FROM FILERESUME WHERE Path = ? LIMIT 1";
+	sqlite3_stmt *res = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &res, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (haveResume): %s\n", sqlite3_errmsg(db));
+		return false;
 	}
-	rc = sqlite3_step(res);
+	sqlite3_bind_text(res, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+	int rc = sqlite3_step(res);
 	sqlite3_finalize(res);
-	
-	bool _haveresume = false;
-	if (rc == SQLITE_ROW) {
-		_haveresume = true;
-    }
-	
-	return _haveresume;
+	return (rc == SQLITE_ROW);
 }
 
 void SQLiteDB::writeResume(std::string path,int64_t position){
+	if(!db) return;
 	if(haveResume(path)){
 		updateResume(path,position);
 	}else{
@@ -172,6 +164,7 @@ void SQLiteDB::writeResume(std::string path,int64_t position){
 }
 
 void SQLiteDB::markCompleted(std::string path){
+	if(!db) return;
 	if(haveResume(path)){
 		updateCompleted(path);
 	}else{
@@ -180,98 +173,118 @@ void SQLiteDB::markCompleted(std::string path){
 }
 
 void SQLiteDB::updateCompleted(std::string path){
-	char sqlquery[2048];
-	char *err_msg = 0;
-	sprintf(sqlquery,"UPDATE FILERESUME set Completed = 1,Position = 0 WHERE Path = \"%s\"",path.c_str());
-	NXLOG::DEBUGLOG("UPDATE: %s\n",sqlquery);
-	int rc = sqlite3_exec(db, sqlquery, 0, 0, &err_msg);
-	if (rc != SQLITE_OK) {
-		NXLOG::ERRORLOG("DB Error: %s\n",err_msg);
+	if(!db) return;
+	const char *sqlquery = "UPDATE FILERESUME SET Completed = 1, Position = 0 WHERE Path = ?";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (updateCompleted): %s\n", sqlite3_errmsg(db));
+		return;
 	}
+	sqlite3_bind_text(stmt, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Error (updateCompleted step): %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
 }
 
 void SQLiteDB::newCompleted(std::string path){
-	char sqlquery[2048];
-	char *err_msg = 0;
-	sprintf(sqlquery,"INSERT INTO FILERESUME (Path,Position,Completed) VALUES(\"%s\",0,1);",path.c_str());
-	NXLOG::DEBUGLOG("INSERT: %s\n",sqlquery);
-	int rc = sqlite3_exec(db, sqlquery, 0, 0, &err_msg);
-	if (rc != SQLITE_OK) {
-		NXLOG::ERRORLOG("DB Error: %s\n",err_msg);
+	if(!db) return;
+	const char *sqlquery = "INSERT INTO FILERESUME (Path, Position, Completed) VALUES (?, 0, 1)";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (newCompleted): %s\n", sqlite3_errmsg(db));
+		return;
 	}
+	sqlite3_bind_text(stmt, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Error (newCompleted step): %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
 }
 
-
 void SQLiteDB::newResume(std::string path,int64_t position){
-	char sqlquery[2048];
-	char *err_msg = 0;
-	sprintf(sqlquery,"INSERT INTO FILERESUME (Path,Position,Completed) VALUES(\"%s\",%ld,0);",path.c_str(),position);
-	NXLOG::DEBUGLOG("INSERT: %s\n",sqlquery);
-	int rc = sqlite3_exec(db, sqlquery, 0, 0, &err_msg);
-	if (rc != SQLITE_OK) {
-		NXLOG::ERRORLOG("DB Error: %s\n",err_msg);
+	if(!db) return;
+	const char *sqlquery = "INSERT INTO FILERESUME (Path, Position, Completed) VALUES (?, ?, 0)";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (newResume): %s\n", sqlite3_errmsg(db));
+		return;
 	}
+	sqlite3_bind_text(stmt, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(stmt, 2, position);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Error (newResume step): %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
 }
 
 void SQLiteDB::updateResume(std::string path,int64_t position){
-	char sqlquery[2048];
-	char *err_msg = 0;
-	sprintf(sqlquery,"UPDATE FILERESUME set Position = %ld,Completed = 0  WHERE Path = \"%s\"",position,path.c_str());
-	NXLOG::DEBUGLOG("UPDATE: %s\n",sqlquery);
-	int rc = sqlite3_exec(db, sqlquery, 0, 0, &err_msg);
-	if (rc != SQLITE_OK) {
-		NXLOG::ERRORLOG("DB Error: %s\n",err_msg);
+	if(!db) return;
+	const char *sqlquery = "UPDATE FILERESUME SET Position = ?, Completed = 0 WHERE Path = ?";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (updateResume): %s\n", sqlite3_errmsg(db));
+		return;
 	}
+	sqlite3_bind_int64(stmt, 1, position);
+	sqlite3_bind_text(stmt, 2, path.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Error (updateResume step): %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
 }
 
 int64_t SQLiteDB::getResume(std::string path){
-	int myret = 0;
-	if(haveResume(path)){
-		sqlite3_stmt *res;
-		char sqlquery[2048];
-		sprintf(sqlquery,"SELECT * from FILERESUME WHERE Path = \"%s\"",path.c_str());
-		int rc = sqlite3_prepare_v2(db, sqlquery, -1, &res, NULL);
-		rc = sqlite3_step(res);
-		
-		if (rc == SQLITE_ROW) {
-			myret =  sqlite3_column_int(res, 2);
-		}
-		sqlite3_finalize(res);
+	if(!db) return 0;
+	int64_t myret = 0;
+	const char *sqlquery = "SELECT Position FROM FILERESUME WHERE Path = ? LIMIT 1";
+	sqlite3_stmt *res = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &res, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (getResume): %s\n", sqlite3_errmsg(db));
+		return 0;
 	}
+	sqlite3_bind_text(res, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(res) == SQLITE_ROW) {
+		myret = sqlite3_column_int64(res, 0);
+	}
+	sqlite3_finalize(res);
 	return myret;
 }
 
 void SQLiteDB::deleteResume(std::string path){
-	if(haveResume(path)){
-		char sqlquery[2048];
-		char *err_msg = 0;
-		sprintf(sqlquery,"DELETE FROM FILERESUME WHERE Path = \"%s\"",path.c_str());
-		int rc = sqlite3_exec(db, sqlquery, 0, 0, &err_msg);
-		if (rc != SQLITE_OK) {
-			NXLOG::ERRORLOG("DB Entry Delete Error: %s\n",err_msg);
-		}
-	
+	if(!db) return;
+	const char *sqlquery = "DELETE FROM FILERESUME WHERE Path = ?";
+	sqlite3_stmt *stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &stmt, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (deleteResume): %s\n", sqlite3_errmsg(db));
+		return;
 	}
+	sqlite3_bind_text(stmt, 1, path.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt) != SQLITE_DONE) {
+		NXLOG::ERRORLOG("DB Entry Delete Error: %s\n", sqlite3_errmsg(db));
+	}
+	sqlite3_finalize(stmt);
 }
 
 int SQLiteDB::getFileDbStatus(std::string path){
-	sqlite3_stmt *res;
-	char sqlquery[2048];
-	sprintf(sqlquery,"SELECT * from FILERESUME WHERE Path = \"%s\"",path.c_str());
-	int rc = sqlite3_prepare_v2(db, sqlquery, -1, &res, NULL);
-	rc = sqlite3_step(res);
+	if(!db) return 0;
+	const char *sqlquery = "SELECT Completed FROM FILERESUME WHERE Path = ? LIMIT 1";
+	sqlite3_stmt *res = nullptr;
+	if (sqlite3_prepare_v2(db, sqlquery, -1, &res, NULL) != SQLITE_OK) {
+		NXLOG::ERRORLOG("DB Error (getFileDbStatus): %s\n", sqlite3_errmsg(db));
+		return 0;
+	}
+	sqlite3_bind_text(res, 1, path.c_str(), -1, SQLITE_TRANSIENT);
 	int statusret = 0;
-	
-	if (rc == SQLITE_ROW) {
-		if(sqlite3_column_int(res, 3) == 1){
+	if (sqlite3_step(res) == SQLITE_ROW) {
+		if (sqlite3_column_int(res, 0) == 1) {
 			statusret = 2;
-		}else{
-			statusret =  1;
+		} else {
+			statusret = 1;
 		}
 	}
 	sqlite3_finalize(res);
 	return statusret;
-	
 }
 
 std::string SQLiteDB::getDbVersion(){

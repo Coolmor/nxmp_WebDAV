@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
+#include <sys/socket.h>
 
 namespace {
 
@@ -146,9 +147,15 @@ static bool isHttp2xxStatus(const std::string &status_raw) {
 	return (code >= 200 && code < 300);
 }
 
-static constexpr size_t WEBDAV_MAX_SKIP_BYTES = 256 * 1024;
-static constexpr size_t WEBDAV_BUF_COMPACT_THRESHOLD = 256 * 1024;
-static constexpr long WEBDAV_CURL_BUFFER_SIZE = 131072L;
+static constexpr size_t WEBDAV_MAX_SKIP_BYTES = 1024 * 1024;
+static constexpr size_t WEBDAV_BUF_COMPACT_THRESHOLD = 1024 * 1024;
+static constexpr long WEBDAV_CURL_BUFFER_SIZE = 524288L;
+
+static int webdavSockoptCallback(void *, curl_socket_t curlfd, curlsocktype) {
+	int rcvbuf = 1024 * 1024;
+	setsockopt(curlfd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+	return CURL_SOCKOPT_OK;
+}
 
 } // namespace
 
@@ -754,6 +761,7 @@ void CWEBDAVFS::configureCommonCurl(CURL *curl) const {
 	curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
 	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 	curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+	curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
 	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "NXMP/0.9.4");
 
@@ -1184,6 +1192,7 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 		curl_easy_setopt(handle->easy, CURLOPT_URL, handle->url.c_str());
 		curl_easy_setopt(handle->easy, CURLOPT_FAILONERROR, 1L);
 		curl_easy_setopt(handle->easy, CURLOPT_BUFFERSIZE, WEBDAV_CURL_BUFFER_SIZE);
+		curl_easy_setopt(handle->easy, CURLOPT_SOCKOPTFUNCTION, webdavSockoptCallback);
 		curl_easy_setopt(handle->easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
 		curl_easy_setopt(handle->easy, CURLOPT_LOW_SPEED_TIME, 30L);
 		curl_easy_setopt(handle->easy, CURLOPT_HEADERFUNCTION, WebDAVFileHandle::headerCallback);

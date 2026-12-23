@@ -234,11 +234,18 @@ namespace GUI {
 						
 			}
 					
+			if (mp_event->event_id == MPV_EVENT_COMMAND_REPLY) {
+				if (mp_event->reply_userdata == libMpv::MPV_REPLY_SUB_ADD && mp_event->error >= 0) {
+					libmpv->refreshSubtitles();
+				}
+			}
 			if (mp_event->event_id == MPV_EVENT_START_FILE) {
 
 				libmpv->setStoppedState(false);
 				appletSetMediaPlaybackState(true);
-				item.laststate = item.state;
+				if (item.state != MENU_STATE_PLAYER && item.state != MENU_STATE_PLAYERCACHING) {
+					item.laststate = item.state;
+				}
 				item.state = MENU_STATE_PLAYERCACHING;
 				
 						
@@ -258,19 +265,20 @@ namespace GUI {
 				}
 				
 				if(item.playerstate == PLAYER_STATE_VIDEO && libmpv->getFileInfo() != nullptr && libmpv->getFileInfo()->playbackInfo.islive == false && sqlitedb != nullptr){
+					const std::string &resumeKey = libmpv->getFileInfo()->getResumePath();
 					if(libmpv->getFileInfoPerc() >= configini->getResumeStartPerc(false) && 100-libmpv->getFileInfoPerc() >= configini->getResumeStopPerc(false)){
-						sqlitedb->writeResume(libmpv->getFileInfo()->path,libmpv->getFileInfo()->playbackInfo.position);
+						sqlitedb->writeResume(resumeKey,libmpv->getFileInfo()->playbackInfo.position);
 						if(filebrowser!=nullptr)filebrowser->ResetDbStatus();
 					}else{
 						if(eof->reason != MPV_END_FILE_REASON_EOF){
 							if(100-libmpv->getFileInfoPerc() < configini->getResumeStopPerc(false))
-							sqlitedb->markCompleted(libmpv->getFileInfo()->path);
+							sqlitedb->markCompleted(resumeKey);
 							if(filebrowser!=nullptr)filebrowser->ResetDbStatus();
 						}
 					}
 					
 					if(eof->reason == MPV_END_FILE_REASON_EOF){
-						sqlitedb->markCompleted(libmpv->getFileInfo()->path);
+						sqlitedb->markCompleted(resumeKey);
 						if(filebrowser!=nullptr)filebrowser->ResetDbStatus();
 					}
 							
@@ -408,7 +416,7 @@ namespace GUI {
 
 				if(std::string(prop->name) == "playback-time") 
 				{
-					if(prop->format == MPV_FORMAT_DOUBLE)
+					if(prop->format == MPV_FORMAT_DOUBLE && prop->data != nullptr && libmpv->getFileInfo() != nullptr)
 					{
 						double timepos = *(double *)prop->data;
 						libmpv->getFileInfo()->playbackInfo.position = (int)timepos;
@@ -416,10 +424,18 @@ namespace GUI {
 				}
 				if(std::string(prop->name) == "duration") 
 				{
-					if(prop->format == MPV_FORMAT_INT64)
+					if(prop->data != nullptr && libmpv->getFileInfo() != nullptr)
 					{
-						int64_t timepos = *(int64_t *)prop->data;
-						libmpv->getFileInfo()->playbackInfo.duration = timepos;
+						if(prop->format == MPV_FORMAT_DOUBLE)
+						{
+							double dur = *(double *)prop->data;
+							libmpv->getFileInfo()->playbackInfo.duration = (int)dur;
+						}
+						else if(prop->format == MPV_FORMAT_INT64)
+						{
+							int64_t timepos = *(int64_t *)prop->data;
+							libmpv->getFileInfo()->playbackInfo.duration = (int)timepos;
+						}
 					}
 				}
 				if(std::string(prop->name) == "video-bitrate") 
@@ -475,18 +491,12 @@ namespace GUI {
 						
 				if(std::string(prop->name) == "paused-for-cache") 
 				{
-					if(prop->format == MPV_FORMAT_FLAG)
+					if(prop->format == MPV_FORMAT_FLAG && prop->data != nullptr)
 					{
-						bool playcache = *(bool *)prop->data;
-						
-						if(playcache){
-							item.laststate = item.state;
-							item.state = MENU_STATE_PLAYERCACHING;
-						}else{
-							item.state = MENU_STATE_PLAYER;
+						bool playcache = (*(int *)prop->data != 0);
+						if(!libmpv->Stopped() && (item.state == MENU_STATE_PLAYER || item.state == MENU_STATE_PLAYERCACHING)){
+							item.state = playcache ? MENU_STATE_PLAYERCACHING : MENU_STATE_PLAYER;
 						}
-						
-								
 					}
 				}
 						

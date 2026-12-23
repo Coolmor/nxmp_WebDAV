@@ -32,11 +32,13 @@ extern int initSize;
 class libMpv{
 public:
 
+	static constexpr uint64_t MPV_REPLY_SUB_ADD = 1001;
+
 	libMpv(const std::string &configDir);
 	
 	~libMpv();
 	
-	void loadFile(std::string _path);
+	void loadFile(std::string _path, std::string _resumePath = "");
 	
 	void loadDVD(std::string _path);
 	

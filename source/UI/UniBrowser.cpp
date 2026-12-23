@@ -188,12 +188,14 @@ namespace Windows {
 											filebrowser->OpenM3U(filebrowser->getOpenUrlPart()+thislist[n].path);
 											filebrowser->DirList(filebrowser->getBasePath(),configini->getshowHidden(false),Utility::getMediaExtensions());
 										}else if(Utility::isBDMVExtension(filebrowser->getOpenUrlPart()+thislist[n].path)){
-											std::string bdmvTarget = BDMV::resolveMainFeature(filebrowser->getOpenUrlPart()+thislist[n].path, filebrowser);
+											std::string bdmvClicked = filebrowser->getOpenUrlPart()+thislist[n].path;
+											std::string bdmvResumeKey = BDMV::getResumeKey(bdmvClicked);
+											std::string bdmvTarget = BDMV::resolveMainFeature(bdmvClicked, filebrowser);
 											if(!bdmvTarget.empty()){
 												filebrowser->clearChecked();
-												libmpv->loadFile(bdmvTarget);
-												if(configini->getDbActive(true)){
-													libmpv->getFileInfo()->resume = sqlitedb->getResume(bdmvTarget);
+												libmpv->loadFile(bdmvTarget, bdmvResumeKey);
+												if(configini->getDbActive(true) && sqlitedb != nullptr){
+													libmpv->getFileInfo()->resume = sqlitedb->getResume(bdmvResumeKey);
 													if(libmpv->getFileInfo()->resume>0){
 														item.popupstate = POPUP_STATE_RESUME;
 													}
@@ -235,7 +237,9 @@ namespace Windows {
 							ImVec4* colors = ImGui::GetStyle().Colors;
 							ImVec4 textcolor = colors[ImGuiCol_Text];
 							if(sqlitedb != nullptr && thislist[n].dbread == -1){
-								int dbfilestatus = sqlitedb->getFileDbStatus(filebrowser->getOpenUrlPart()+thislist[n].path);
+								std::string fullPath = filebrowser->getOpenUrlPart()+thislist[n].path;
+								std::string dbKey = Utility::isBDMVExtension(fullPath) ? BDMV::getResumeKey(fullPath) : fullPath;
+								int dbfilestatus = sqlitedb->getFileDbStatus(dbKey);
 								if(dbfilestatus == 2){
 									textcolor = ImVec4(0.0f,1.0f,0.0f,1.0f);
 								} else if(dbfilestatus == 1){

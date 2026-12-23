@@ -270,6 +270,17 @@ std::string buildEdlUri(const std::vector<std::string> &paths) {
 	return uri;
 }
 
+std::string getResumeKey(const std::string &bdmvFilePath) {
+	if (bdmvFilePath.empty()) return "";
+	std::string bdmvDir = parentDir(bdmvFilePath);
+	if (bdmvDir.empty()) return bdmvFilePath;
+	if (toLowerAscii(baseName(bdmvDir)) == "backup") {
+		std::string up = parentDir(bdmvDir);
+		if (!up.empty()) bdmvDir = up;
+	}
+	return joinPath(bdmvDir, "index.bdmv");
+}
+
 std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb) {
 	if (bdmvFilePath.empty()) return "";
 

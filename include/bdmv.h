@@ -19,6 +19,10 @@ namespace BDMV {
 	// Build an mpv edl:// URI from multiple stream paths using %<len>%<path> escaping.
 	std::string buildEdlUri(const std::vector<std::string> &paths);
 
+	// Compute a stable resume database key (<bdmvDir>/index.bdmv) for any .bdmv file
+	// including MovieObject.bdmv and files inside BDMV/BACKUP/.
+	std::string getResumeKey(const std::string &bdmvFilePath);
+
 	// Resolve an index.bdmv / MovieObject.bdmv path to a playable mpv target
 	// (single .m2ts path or edl:// URI). Returns "" if no playable stream is found.
 	std::string resolveMainFeature(const std::string &bdmvFilePath, CFileBrowser *fb = nullptr);
