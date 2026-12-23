@@ -369,6 +369,7 @@ namespace GUI {
 	extern bool GUI_REINIT;
 	
 	void GUILESS();
+	void SaveCurrentResume(bool isEof);
 	void HandleEvents();
 	void HandleLayers();
 	void HandleRender();

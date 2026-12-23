@@ -80,7 +80,7 @@ libMpv::libMpv(const std::string &configDir) {
 	mpv_set_option_string(handle, "stream-buffer-size", "512KiB");
 	mpv_set_option_string(handle, "cache-pause", "yes");
 	mpv_set_option_string(handle, "cache-pause-initial", "yes");
-	mpv_set_option_string(handle, "cache-pause-wait", "3");
+	mpv_set_option_string(handle, "cache-pause-wait", "1.5");
 	{
 		int readahead = configini->getDemuxCache(false);
 		if (readahead < 30) readahead = 30;
@@ -1015,6 +1015,7 @@ void libMpv::resetFileInfo(){
 		fileinfo->title = "Unknown";
 		fileinfo->path = "";
 		fileinfo->resumePath = "";
+		fileinfo->resumeSaved = false;
 		fileinfo->duration = 0;
 		fileinfo->resume = 0;
 		fileinfo->bit_rate = 0;

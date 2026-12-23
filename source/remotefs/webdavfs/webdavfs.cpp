@@ -1213,6 +1213,7 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 		handle->stream_eof = false;
 		handle->stream_offset = offset;
 		handle->buf.clear();
+		handle->buf.reserve(1024 * 1024);
 		handle->buf_head = 0;
 		handle->last_http_code = 0;
 		return true;
@@ -1390,6 +1391,29 @@ ssize_t CWEBDAVFS::readFileHandle(WebDAVFileHandle *handle, char *ptr, size_t le
 	size_t avail = handle->buf.size() - handle->buf_head;
 	if (avail == 0) {
 		return 0;
+	}
+
+	// Non-blocking burst drain: pull any additional bytes already ready in the socket buffer
+	// without polling/sleeping, so mpv receives larger chunks per read() syscall.
+	if (handle->stream_active && !handle->stream_eof && avail < len) {
+		for (int burst = 0; burst < 8 && !is_aborted(); ++burst) {
+			size_t before = handle->buf.size();
+			if ((before - handle->buf_head) >= len) break;
+
+			int still_running = 0;
+			CURLMcode mc = curl_multi_perform(handle->multi, &still_running);
+			int msgs_left = 0;
+			while (CURLMsg *msg = curl_multi_info_read(handle->multi, &msgs_left)) {
+				if (msg->msg == CURLMSG_DONE && msg->easy_handle == handle->easy) {
+					handle->stream_eof = true;
+				}
+			}
+			if (mc != CURLM_OK || still_running == 0 || handle->stream_eof || handle->buf.size() == before) {
+				if (still_running == 0) handle->stream_eof = true;
+				break;
+			}
+		}
+		avail = handle->buf.size() - handle->buf_head;
 	}
 
 	size_t to_copy = std::min(len, avail);

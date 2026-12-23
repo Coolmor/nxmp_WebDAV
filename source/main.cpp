@@ -276,7 +276,24 @@ int main(int argc, const  char **argv) {
 	romfsInit();
 	auto socket_conf = *socketGetDefaultInitConfig();
     socket_conf.bsd_service_type = BsdServiceType_Auto;
-    socketInitialize(&socket_conf);
+    if (g_application_mode) {
+        socket_conf.tcp_tx_buf_size     = 0x10000;   // 64 KB
+        socket_conf.tcp_rx_buf_size     = 0x80000;   // 512 KB
+        socket_conf.tcp_tx_buf_max_size = 0x40000;   // 256 KB
+        socket_conf.tcp_rx_buf_max_size = 0x100000;  // 1 MB
+        socket_conf.sb_efficiency       = 8;
+    } else {
+        socket_conf.tcp_tx_buf_size     = 0x8000;
+        socket_conf.tcp_rx_buf_size     = 0x40000;   // 256 KB
+        socket_conf.tcp_tx_buf_max_size = 0x40000;
+        socket_conf.tcp_rx_buf_max_size = 0x80000;   // 512 KB
+        socket_conf.sb_efficiency       = 4;
+    }
+    if (R_FAILED(socketInitialize(&socket_conf))) {
+        auto fallback_conf = *socketGetDefaultInitConfig();
+        fallback_conf.bsd_service_type = BsdServiceType_Auto;
+        socketInitialize(&fallback_conf);
+    }
 	curl_global_init(CURL_GLOBAL_DEFAULT);
 	
 	

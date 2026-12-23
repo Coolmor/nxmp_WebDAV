@@ -37,7 +37,7 @@ typedef struct{
 	int startresumeperc = 5;
 	int stopresumeperc = 5;
 	int demuxcachesec = 20;
-	bool dbactive = false;
+	bool dbactive = true;
 	std::string themename = "Default";
 	bool emuoverrides = false;
 	int loglevel = 0;

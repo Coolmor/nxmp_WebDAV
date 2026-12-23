@@ -173,6 +173,27 @@ namespace GUI {
 
 	
 	
+	void SaveCurrentResume(bool isEof) {
+		if (sqlitedb == nullptr || libmpv == nullptr || libmpv->getFileInfo() == nullptr) return;
+		fileInfo *fi = libmpv->getFileInfo();
+		if (item.playerstate != PLAYER_STATE_VIDEO || fi->playbackInfo.islive || fi->resumeSaved) return;
+
+		const std::string &resumeKey = fi->getResumePath();
+		int pos = fi->playbackInfo.position;
+		int dur = fi->playbackInfo.duration;
+		int perc = libmpv->getFileInfoPerc();
+
+		if (isEof || (dur > 0 && (100 - perc) < configini->getResumeStopPerc(false))) {
+			sqlitedb->markCompleted(resumeKey);
+			fi->resumeSaved = true;
+			if (filebrowser != nullptr) filebrowser->ResetDbStatus();
+		} else if (pos >= 15 && (dur <= 0 || perc >= configini->getResumeStartPerc(false) || pos >= 30)) {
+			sqlitedb->writeResume(resumeKey, pos);
+			fi->resumeSaved = true;
+			if (filebrowser != nullptr) filebrowser->ResetDbStatus();
+		}
+	}
+
 	void HandleEvents(){
 		
 		while (1) {
@@ -264,25 +285,7 @@ namespace GUI {
 					renderloopdone = true;
 				}
 				
-				if(item.playerstate == PLAYER_STATE_VIDEO && libmpv->getFileInfo() != nullptr && libmpv->getFileInfo()->playbackInfo.islive == false && sqlitedb != nullptr){
-					const std::string &resumeKey = libmpv->getFileInfo()->getResumePath();
-					if(libmpv->getFileInfoPerc() >= configini->getResumeStartPerc(false) && 100-libmpv->getFileInfoPerc() >= configini->getResumeStopPerc(false)){
-						sqlitedb->writeResume(resumeKey,libmpv->getFileInfo()->playbackInfo.position);
-						if(filebrowser!=nullptr)filebrowser->ResetDbStatus();
-					}else{
-						if(eof->reason != MPV_END_FILE_REASON_EOF){
-							if(100-libmpv->getFileInfoPerc() < configini->getResumeStopPerc(false))
-							sqlitedb->markCompleted(resumeKey);
-							if(filebrowser!=nullptr)filebrowser->ResetDbStatus();
-						}
-					}
-					
-					if(eof->reason == MPV_END_FILE_REASON_EOF){
-						sqlitedb->markCompleted(resumeKey);
-						if(filebrowser!=nullptr)filebrowser->ResetDbStatus();
-					}
-							
-				}
+				SaveCurrentResume(eof->reason == MPV_END_FILE_REASON_EOF);
 				if(eof->reason == MPV_END_FILE_REASON_EOF){
 					if(playlist != nullptr){
 						if(playlist->getPlaylist().size() >0){
@@ -744,6 +747,7 @@ namespace GUI {
 					}else if(item.state == MENU_STATE_PLAYER || item.state == MENU_STATE_PLAYERCACHING){
 						if(item.rightmenustate == PLAYER_RIGHT_MENU_PLAYER && item.playercontrolstate == PLAYER_CONTROL_STATE_NONE){
 							if(!item.masterlock){
+								SaveCurrentResume(false);
 								item.state = item.laststate;
 								item.popupstate = POPUP_STATE_NONE;
 								libmpv->Stop();

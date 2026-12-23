@@ -1,4 +1,5 @@
 #include "SQLiteDB.h"
+#include <sys/stat.h>
 
 
 SQLiteDB::SQLiteDB(std::string _filename){
@@ -8,9 +9,17 @@ SQLiteDB::SQLiteDB(std::string _filename){
 	dbfilename = _filename;
 	sqlite3_stmt *res;
 	bool haveversion = false;
-	int rc = sqlite3_open_v2(_filename.c_str(),&db,SQLITE_OPEN_READWRITE,"HOS_VFS");
-	if (rc != SQLITE_OK ) {
-		NXLOG::DEBUGLOG("Error Opening DB: %d\n",rc);
+	mkdir("/switch", 0777);
+	mkdir("/switch/nxmp", 0777);
+	int rc = sqlite3_open_v2(_filename.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, "HOS_VFS");
+	if (rc != SQLITE_OK || db == nullptr) {
+		NXLOG::ERRORLOG("Error Opening DB (%s): %d\n", _filename.c_str(), rc);
+		dbcorrupted = true;
+		if (db != nullptr) {
+			sqlite3_close_v2(db);
+			db = nullptr;
+		}
+		return;
 	}
 	char *err_msg = 0;
 	

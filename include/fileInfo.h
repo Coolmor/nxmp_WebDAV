@@ -53,6 +53,7 @@ public:
     std::string path;
     std::string resumePath;
     const std::string &getResumePath() const { return resumePath.empty() ? path : resumePath; }
+    bool resumeSaved = false;
     long duration = 0;
 	long resume = 0;
     int bit_rate = 0;

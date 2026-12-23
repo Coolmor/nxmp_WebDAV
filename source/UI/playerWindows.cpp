@@ -1236,6 +1236,7 @@ namespace playerWindows{
 			ImGui::SetCursorPosX(centerposition+20*multiplyRes);
 			ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.0,0.0,0.0,0.0));
 			if (ImGui::Selectable("##Stop", selected == 0,0,ImVec2(60*multiplyRes, 60*multiplyRes))){
+				GUI::SaveCurrentResume(false);
 				item.state = item.laststate;
 				item.rightmenustate = PLAYER_RIGHT_MENU_PLAYER;
 				item.playercontrolstate = PLAYER_CONTROL_STATE_NONE;
