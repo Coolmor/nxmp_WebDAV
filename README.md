@@ -1,3 +1,5 @@
+forked from proconsule/nxmp, add WebDAV support - by AI
+
 WebDAV (HTTP) URL 示例:
 AlistHTTP = webdav://user:pass@192.168.1.10:5244/ (or /folder_name/)
 
