@@ -4,133 +4,33 @@ AlistHTTP = webdav://user:pass@192.168.1.10:5244/ (or /folder_name/)
 WebDAV (HTTPS) URL 示例:
 NASHTTPS = webdavs://user:pass@nas.example.com:5006/ (or /folder_name/)
 
-NXMP
-======
+## NXMP v0.9.4 WebDAV Edition (r13)
 
-![Banner](docs/banner.jpg)
-NXMP is a video player for Nintendo Switch based on [MPV](https://mpv.io/).
-NXMP support most popular video format , it support HTTP,FTP,SFTP,Samba,NFS streaming and it also support Enigma2 decoders.
+### Download
+- Package: [nxmp-webdav.zip](https://github.com/Coolmor/nxmp_WebDAV/raw/release-binary/nxmp-webdav.zip)
+- Extract and copy the `switch` folder to the root of your SD card (overwrite existing files).
+- Source commit: `c2d94b4` (branch `webdav`)
+- SHA-256 (zip): `59f4e8578f5167730ef1980592e3bd762063061ead9892d931437df8bf0d9400`
+- SHA-256 (nxmp.nro): `361f21c4a99cf23033ddb218e8474fddd926be4a4647f05ec907b6c4da6d4cf1`
 
-Starting from 0.7.0 Version it features HW Decoding for H264,HEVC,VP8,VP9,MPEG2 up to 4K HDR@30fps
+### What's New in r13
+- **Improved second-line display in `Tracks -> Sub` to show subtitle format (removed redundant language codes and `External`)**:
+  - Internal subtitles now display a concise format name on the second line (e.g., `pgs`, `srt`, `ass`, `ssa`, `vobsub`, `textst`, `vtt`, `tx3g`, `dvbsub`), such as showing `pgs` under `#1 English` instead of repeating `eng`.
+  - External subtitles now display the subtitle file format on the second line (e.g., `srt`, `ass`, `sup`, `vtt`, prioritizing the file extension and falling back to the mpv codec if unavailable), instead of uniformly showing `External`.
+  - `#-1 None` leaves the second line blank.
 
-Starting from 0.8.3 the deko3d version features HW Decoding for H264,HEVC,VP8,VP9,MPEG2 up to 4K HDR@60fps
-
-NXMP is coded by proconsule and darkxex
-
-Installation 
-----
-Edit config.ini
-```
-[Main]
-startpath=/switch/nxmp
-
-[Network]
-
-[Enigma2]
-```
-
-Network have syntax (you can add as many source as you like) up to version 0.7.0
-
-```
-Network]
-source=TESTFtp|ftp://user:pass@192.168.1.10:21/path/
-source=TestHTTP|http://192.168.1.10/path/
-source=TestSFTp|sftp://192.168.1.10/path/ (without path it default to home)
-source=TestSamba|smb://user:pass@192.168.1.10/share/ (share is a share name not a path)
-source=TestNFS|nfs://192.168.1.10/export/
-```
-
-Network have syntax (you can add as many source as you like) from version 0.8.0
-
-```
-[Network]
-TESTFtp = ftp://user:pass@192.168.1.10:21/path/
-TestHTTP = http://192.168.1.10/path/
-TestSFTp = sftp://user:pass@192.168.1.10/path/ (without path it default to home)
-TestSamba = smb://user:pass@192.168.1.10/share/ (share is a share name not a path)
-TestNFS = nfs://192.168.1.10/export/
-```
-
-Network from version 0.9.1 can also be added in this way (this fix password with @)
-
-For SMB
-
-```
-[Samba Test]
-server = 192.168.1.1
-type = smb
-username = USERNAME
-password = PASSWORD
-path = SHAREPATH
-```
-
-For ssh/sftp
-
-```
-[SSH Test]
-server = 192.168.1.1
-type = sftp
-username = USERNAME
-password = PASSWORD
-path = REMOTEPATH
-port = 22
-```
-
-sftp can also use pub/priv key for auth
-
-```
-[SSH Test]
-server = 192.168.1.1
-type = sftp
-username = USERNAME
-path = REMOTEPATH
-pubkeypath = /switch/nxmp/sshkey/id_rsa.pub
-privkeypath = /switch/nxmp/sshkey/id_rsa
-port = 22
-```
-
-Enigma2 have syntax
-```
-[Enigma2]
-e2address=http://192.168.1.10/
-```
-
-Copy "nxmp" folder to switch sdcard (/switch/nxmp)
-
-Usage
------
-Buttons Mapping
-- A select (play/pause during playback)
-- B back (stop during playback)
-- Y Main Menu
-- X show OSD (during playback)
-- R L ZR ZL (seek +/-  during playback)
-- \- Exit NXMP
-- R Stick Button Toggle Masterlock (during playback, only A button will work)
-- Dpad Right (during playback show/hide right menu)
-- Dpad Down (during playback show/hide player UI)
-- R Stick Up/Down Fast Scroll on file list (Volume Control During Playback)
-- \+ Show file selection during playback
-
-
-FAQ
------
-**Question:** My 4K file dont work? Why?
-
-**Answer** From version 0.7.0 NXMP have HW Decoding for format H264,HEVC,VP9,MPEG2 it can decode up to 4K HDR@30fps 
-**From version 0.9.1 NXMP have HW Decoding for format H264,HEVC,VP9,MPEG2 it can decode up to 4K HDR@60fps**
-
-**Q:** What is Enigma2?
-
-**A:** Enigma2 is an application used in Linux-based Digital Video Broadcasting (DVB-S, DVB-C, DVB-T) receivers or TV set-top boxes and Internet Protocol television receivers.
-
-Translations
------
-
-Starting from version 0.9.1 translations uses json files, look at langs folder for examples.
-You can add as many as you want, also you can have mylangtest1.json and mylangtest2.json both in japanese but with diff sentence.
-Thanks to all who contriubuted with translations 
-
+### Previous Changes
+- **r12**: Parsed Blu-ray `.mpls` `STN_table` to fix BDMV internal subtitles/audio tracks showing as `Unknown / N/A`.
+- **r11**: Automatically remembers and restores the last selected subtitle track on resume (none / internal / external); auto-discovers matching external subtitles in the same directory as BDMV and lists them under `Tracks -> Sub`.
+- **r10**: Fixed an issue where switching back to an internal subtitle would still revert to the previous external subtitle; reduced unnecessary `curl_multi_poll` calls and condition variable wake-ups in the WebDAV prefetch thread.
+- **r9**: Added memory and auto-restore for external subtitles (`EXTSUB` table), a dedicated background WebDAV prefetch thread with a 16 MB ring buffer, and increased mpv cache to `200MiB` in full memory mode.
+- **r8**: Fixed `SQLITE_OPEN_CREATE`, enabled the resume database by default, added `SaveCurrentResume()`, and increased the Switch BSD TCP buffer size.
+- **r7**: Fixed freezing when pausing/returning with external subtitles; made track switching, subtitle switching, and seeking asynchronous; fixed `duration` double type; parameterized SQLite queries; added `BDMV::getResumeKey()`.
+- **r6**: Made `Pause`/`Resume`/`Stop`/`setShader`/`clearShader` asynchronous and added a WebDAV read-interrupt mechanism.
+- **r5**: Added direct playback support for BDMV folders by clicking `index.bdmv` / `MovieObject.bdmv`.
+- **r4**: Added manual external subtitle selection during playback.
+- **r3**: Fixed an issue where some Chinese characters in subtitles rendered as ☒.
+- **r2**: Fixed missing files and Chinese characters displaying as "?" in the UI; improved WebDAV compatibility.
 
 
 
