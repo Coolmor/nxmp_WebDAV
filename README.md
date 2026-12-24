@@ -1,10 +1,7 @@
 forked from proconsule/nxmp, add WebDAV support - by AI
 
-WebDAV (HTTP) URL 示例:
-AlistHTTP = webdav://user:pass@192.168.1.10:5244/ (or /folder_name/)
-
-WebDAV (HTTPS) URL 示例:
-NASHTTPS = webdavs://user:pass@nas.example.com:5006/ (or /folder_name/)
+WebDAV (HTTP) URL: 
+EXAMPLE = webdav://user:pass@192.168.1.10:5244/(or /folder_name/)
 
 ## NXMP v0.9.4 WebDAV Edition (r13)
 
